@@ -148,6 +148,16 @@ Small so far. Watch for these as the phases land (see `docs/ROADMAP.md`):
   adapter boundary is the benchmark; a leak is a correctness bug, not a style issue.
 - `planner/` prompt assembly must stay a pure function of (snapshot, goal, retrieved) → prompt, or
   the bounded-context guarantee quietly erodes.
+- **[P2, from the P2 push review — abstraction lens]** three small DRY seams in `planner/` worth a
+  cheap extraction before they drift: the cached-system-prefix build is inlined twice in
+  `planner/prompt.ts` (`assemblePrompt` / `assembleRepairPrompt`) and the cache-breakpoint
+  translation twice in `planner/planner.ts` (`decide` / `repairSkill`) — factor a
+  `cachedSystemBlocks(signatures)` / `toCachedSystemParam(system)` helper; and the `skill_run`
+  outcome-log record (the dashboard contract, ADR-024) is constructed twice in `planner/loop.ts`
+  (the `use_skill` path and the `runWithRepair` `onRun` callback) — extract one `logSkillRun(...)`
+  closure so a new field can't be added to one site and forgotten in the other. Also `src/index.ts`
+  header comment still says "P1 wiring … layers plug in as phases land" — stale now that P2 is wired;
+  update to describe the current planner/agent-loop wiring. All cosmetic/DRY, no behaviour change.
 - `dashboard/` must stay a pure **reader** of the outcome log / ratchet / probe output. The moment it
   needs a datum the log does not carry, the fix is to make the owning module emit it (recorded in
   `docs/BACKLOG.md`), never to have the dashboard reach into the live agent or invent a parallel
