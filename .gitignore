@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Logs & runtime data (the agent's outcome log / episodic memory lands here)
+logs/
+*.log
+data/runtime/
+
+# Structure-review gate markers
+.structure-review-pending*
+.structure-review-paused
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

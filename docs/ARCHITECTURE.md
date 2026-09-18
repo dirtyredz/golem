@@ -1,0 +1,251 @@
+# ARCHITECTURE — how golem works
+
+golem is a headless, autonomous game-playing agent driven by an LLM that is called **rarely** and
+that **knows nothing about the game**. Navigation, combat, and world-state are deterministic code;
+the LLM decides goals and writes skills against an opaque, label-stripped world. It learns live, in
+the open world, using respawn as its reset. A human can watch through a browser tab at any time
+without affecting the agent.
+
+Minecraft (Java Edition, via Mineflayer) is the **calibration rig**: its ground truth is known, so
+the rate and accuracy with which the agent discovers reality can be measured. The **target** is the
+owner's unreleased UE 5.8 voxel game EvilEye, where the same agent runs as a naive-player QA probe
+and reports where the game is lacking.
+
+## 1. Clean-room learning and the game-agnostic adapter
+
+Two hard constraints define the project. Both are enforced **by construction**, not by prompt.
+
+### 1a. Clean-room tool boundary
+
+The planner's LLM client is built with exactly one capability: authoring skills against the
+adapter API. It has **no** web search, no fetch, no filesystem access, no shell, no decompiler, no
+wiki. Its only inputs are (1) the live game state through the adapter and (2) its own memory
+stores. There is nothing to "research"; the tools do not exist in the process. This is a
+code-level invariant in `src/planner/` (see `docs/GOTCHAS.md`).
+
+### 1b. Abstraction / relabeling adapter (`src/adapter/`)
+
+The base model already knows Minecraft. That knowledge cannot be erased from the weights, so the
+agent must never see anything its priors can grab. The adapter presents the world entirely in
+**opaque IDs**:
+
+```
+   Mineflayer says:            the agent sees:
+   entity "creeper"      ──▶   entity_7      (moves, rushes, explodes when close — learned)
+   block  "lava"         ──▶   block_142     (contact = damage → hazard tag — learned)
+   item   "diamond"      ──▶   item_289      (dropped by block_301 when dug with item_44 — learned)
+   chat / death message  ──▶   stripped or relabeled; no free text reaches the planner
+   recipe book           ──▶   only what a first-time human player would see on screen, relabeled
+```
+
+- The relabeling table is a random permutation persisted per world in `data/runtime/`. It is stable
+  across sessions and deaths (so lessons keep meaning) but carries no ordering or naming hint.
+- Every string channel is filtered: entity/block/item names, display names, chat, death messages,
+  advancement toasts, sounds, biome names, enchantment names. Numbers that a human player sees
+  (health, hunger, durability, coordinates, light level, time of day) pass through.
+- Only two consumers may resolve an opaque ID back to a real name: `src/probe/` (offline scoring
+  against ground truth) and `src/watch/` (the human's view). The planner, skills, reflex layer, and
+  memory never can; there is no import path.
+- The adapter contract — observations, actions, events — is deliberately **game-agnostic**. Skills
+  are authored against it, reflex rules read it, memory stores its IDs. Swapping `src/mc/` for an
+  EvilEye implementation changes nothing above the adapter.
+
+### 1c. Transfer to EvilEye
+
+EvilEye already presents the model with zero priors — every entity is opaque by nature. The adapter
+contract golem defines is therefore **the specification EvilEye's in-engine harness must
+implement**: a structured observation/action API over a socket (no pixels), exposing entities,
+blocks, inventory, health, events, and the primitive actions.
+
+**Gating dependency:** UE 5.8 has no Mineflayer equivalent. The harness must be purpose-built
+inside EvilEye (a plugin or game module speaking the adapter's wire protocol). Until it exists,
+transfer is blocked; see `docs/ROADMAP.md` P6.
+
+**Payoff:** the agent's memory and outcome log become a learnability / game-feel report —
+confusing mechanics, dead-ends, missing feedback or affordances, difficulty spikes, unintended
+exploits, and "couldn't figure out how to progress" moments — produced by a player with no wiki, no
+tutorial, and no prior knowledge, at pennies per hour.
+
+## 2. The four layers above the adapter
+
+```
+            events (goal reached / skill failed / novel / periodic)
+  ┌──────────────────────────────────────────────────────────────┐
+  │ 1. LLM PLANNER   (rare, event-driven, bounded context)        │  goals, new skills,
+  │    Haiku/Sonnet default · Opus only for hard long-horizon     │  new rule proposals,
+  │    NO external tools · sees opaque IDs only                   │  reflection
+  └──────────────┬───────────────────────────────▲───────────────┘
+                 │ run skill(goal)               │ outcome / error
+  ┌──────────────▼───────────────────────────────┴───────────────┐
+  │ 2. SKILL LIBRARY   (JS, executed not reasoned)                │  Voyager-style:
+  │    data/skills/*.js written against the ADAPTER API           │  fail → rewrite → retry → store
+  └──────────────┬───────────────────────────────▲───────────────┘
+                 │ goto / attack / dig / place   │ done / blocked
+  ┌──────────────▼───────────────────────────────┴───────────────┐
+  │ 3. REFLEX   (deterministic, ms latency, tunable params)       │  flee, avoid, engage/retreat,
+  │    rules on damage / health / threat-scan events              │  learned-hazard avoidance
+  │    HARD INVARIANTS (game-agnostic, immutable at runtime)      │
+  └──────────────┬───────────────────────────────▲───────────────┘
+                 │ adapter actions               │ adapter events
+  ┌──────────────▼───────────────────────────────┴───────────────┐
+  │    ADAPTER  (opaque IDs, game-agnostic contract)              │
+  │    └─ src/mc/: Mineflayer + pathfinder (A*) + pvp + hawkeye   │  ← or the EvilEye harness
+  └──────────────────────────────────────────────────────────────┘
+        ▲ params (flee threshold, avoid radius, hazard cost, …)
+  ┌─────┴────────────────────────────────────────────────────────┐
+  │ 4. OPTIMIZER   (no LLM)  bandit / hill-climb / evolutionary   │  fitness from outcome log
+  └──────────────────────────────────────────────────────────────┘
+```
+
+**Control flows down, feedback flows up.** Each layer is slower and more expensive than the one
+below it, and each is invoked only when the one below cannot handle the situation on its own.
+
+### Layer 1 — LLM planner (`src/planner/`)
+
+- **When it runs:** on meaningful events only — goal reached, skill failed, novel situation (an ID
+  not in the lesson index), or a periodic reflection tick (minutes, not ticks). Never per game
+  tick. Never in a loop that appends history.
+- **What it does:** picks the next goal; selects a skill or authors a new one; on a skill failure,
+  rewrites the skill from the error text; during reflection, distils recent episodic events into
+  lessons ("entity_7 explodes at range < 3") and may **propose** a new reflex rule or a new param
+  dimension (qualitative). It never sets param values — that is the optimizer's job.
+- **Model routing:** Haiku or Sonnet by default. Opus is reserved and reached only through an
+  explicit "hard moment" trigger (repeated failure across N attempts, long-horizon planning). Prompt
+  caching on the system prompt and the skill-signature block keeps per-call cost flat.
+
+### Layer 2 — Skill library (`src/skills/` runtime, `data/skills/` content)
+
+- A skill is a small JS module `async (world, ctx, args) => Outcome` written against the **adapter**
+  API plus reflex primitives (`flee`, `engage`). Each has a signature (name, args, description,
+  preconditions) that goes into the cached prompt block; the body never does.
+- Voyager loop: planner writes skill → executor runs it under a timeout with the reflex layer still
+  live → on failure, the error plus a fresh snapshot go back to the planner → rewrite → retry up to
+  N → success stores the skill in `data/skills/` and indexes its signature.
+- As the library grows, more play is pure code and decisions-per-hour **decline**.
+
+### Layer 3 — Reflex (`src/reflex/`)
+
+- Deterministic rules on adapter events (`damaged`, `health`, a tick-rate threat scan): flee below
+  a health threshold, keep an avoid-radius from entities tagged hostile, engage/retreat decision,
+  never path through a block tagged lethal-contact, never remove the block under your own feet.
+  Navigation itself is `adapter.goto` — A\* in `src/mc/` via `mineflayer-pathfinder`; the LLM
+  never plans routes.
+- **Hazard tags are learned, not hard-coded.** "Never path into lava" is expressed as "never path
+  into a block class tagged `lethal-contact`", and `block_142` earns that tag from the first damage
+  event it causes. The tag lives in memory, survives death, and is pushed into the pathfinder's
+  movement-cost table so avoidance is reflex-speed from then on. This is what lets the invariant be
+  both game-agnostic and honest: the agent had to discover that lava kills.
+- Two kinds of content, deliberately separated:
+  - **Params** (`reflex/params.ts`): numbers in a typed schema — flee threshold, avoid radius,
+    hazard path-cost penalty, jump-vs-around bias. Mutable at runtime by the optimizer and the
+    ratchet.
+  - **Invariants** (`reflex/invariants/`): fixed, tested, version-controlled code. The planner may
+    propose a diff (recorded to the outcome log for a human to review); no runtime path can
+    overwrite them. See `docs/DECISIONS.md` ADR-007.
+- Anything that must happen in milliseconds lives here. Combat and dodging are reflex-speed, never
+  LLM-speed.
+
+### Layer 4 — Optimizer (`src/optimizer/`)
+
+- Reads the outcome log, computes a fitness score per param-set epoch (survival time, deaths/hour,
+  goal progress, resource delta), and searches the param space with a cheap method: a bandit over
+  discrete candidates first, hill-climb on continuous values later, evolutionary only if the
+  dimension count justifies it. Zero AI credits.
+- Division of labour with the planner: **the LLM proposes new rules and dimensions; the optimizer
+  sets the values.**
+
+## 3. Respawn-driven learning loop and the ratchet (`src/learning/`)
+
+The world is non-hardcore: death = respawn = a free, reversible, in-world reset. golem has **no
+separate simulator or sandbox** — it mutates its own skills and params and runs them for real,
+where a human can watch. Bad mutations get it killed; it respawns and course-corrects in the open.
+
+The invariant that makes this safe: **the ratchet lives outside the avatar.** The Node process, the
+skill files, the outcome log, the hazard tags, and git history all survive death. The body resets;
+the lessons don't.
+
+```
+   candidate param-set / skill version  ──run for real──▶  outcome log (episodic)
+            ▲                                                   │
+            │ promote                                           ▼ evaluate every epoch
+   last-good param-set / skill version  ◀──revert-on-regression── deaths/hr up? no progress since N?
+            ▲                                                   │
+            └──── death-spiral guard: K respawns net-negative ──┘──▶ force revert + flag planner
+```
+
+- **Last-good vs. candidate.** Every mutable thing (a param set, a skill file) has exactly two live
+  versions. Mutations always target the candidate. Promotion to last-good is an explicit, logged
+  step after a positive evaluation window.
+- **Revert-on-regression.** After each evaluation epoch: if deaths-per-hour rose beyond a threshold,
+  or no goal progress occurred since change N, roll the candidate back to last-good and write a
+  "reverted because …" record to the episodic log so the planner sees it at the next reflection.
+- **Death-spiral guard.** If K consecutive respawns are net-negative (fitness below last-good), force
+  a revert of _all_ candidates and raise a `rethink` event to the planner — the one place a run of
+  deaths is allowed to spend tokens.
+- **Safety boundary.** The planner can tune params (through the candidate slot) and author skills.
+  It cannot touch invariants, cannot bypass the candidate slot, and cannot edit the ratchet itself.
+
+## 4. Bounded context and external memory (`src/memory/`, `src/planner/`)
+
+**The run is never a growing chat.** Appending every observation and decision to one conversation
+is O(n²) in tokens over the lifetime of the agent and is the real cost bomb. Instead, every planner
+call assembles its context **fresh, to a fixed token budget**:
+
+| Block                                 | Source                                          | Cache     | Size                 |
+| ------------------------------------- | ----------------------------------------------- | --------- | -------------------- |
+| System prompt + core skill signatures | static + `skills/` index                        | cached    | fixed                |
+| Current world snapshot                | adapter, read live from the game                | fresh     | fixed (capped lists) |
+| Current goal + last few failures      | planner state                                   | fresh     | fixed (last N)       |
+| Top-K relevant skills + lessons       | `memory/` retrieval (keyword now, vector later) | retrieved | fixed K              |
+
+**The world is its own memory.** golem never remembers spatial state in a prompt; it re-queries the
+live world (position, nearby entities, inventory, light level) every time it needs it.
+
+Memory is layered and lives **outside** the prompt:
+
+| Layer      | Where                                             | How it is used                                                                                                                                 |
+| ---------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Procedural | `data/skills/`, `reflex/params.ts` values         | Executed, never read into context beyond a signature line.                                                                                     |
+| Episodic   | append-only outcome log on disk (`data/runtime/`) | Queried by the ratchet, optimizer, probe, and retrieval; never loaded wholesale.                                                               |
+| Semantic   | distilled lessons + hazard/affordance tags        | Produced by periodic reflection, which compacts a window of raw events into a few lessons, then drops the raw window from the retrievable set. |
+
+Result: context per call is ~constant regardless of how long the agent has been alive, and
+lifetime cost ≈ (number of decisions) × (flat cached per-call cost).
+
+## 5. Cost model
+
+Per-call cost is flat because context is bounded and the static part is cached. What varies is the
+**decision rate**, and the design pushes it down over time as the skill library matures.
+
+| Mode                                | Decisions / hr  | Haiku (approx.)           | Sonnet (approx.)          |
+| ----------------------------------- | --------------- | ------------------------- | ------------------------- |
+| Naive: planner every few seconds    | ~200            | $0.70 – $1.20 / hr        | $2 – $3 / hr              |
+| Event-driven (target)               | ~30             | pennies – $0.20 / hr      | ~$0.30 – $0.60 / hr       |
+| Mature skill library                | < 30, declining | pennies                   | pennies – $0.30 / hr      |
+| Vision / screenshot loop (rejected) | per frame       | 5 – 20× the above, slower | 5 – 20× the above, slower |
+
+The headless structured-state design is the whole win: no screenshots are needed to navigate,
+fight, or read inventory, so there is no vision cost and no per-frame latency. Figures are rough
+order-of-magnitude estimates at 2026 list prices and should be re-derived once the prompt budget is
+fixed in P2.
+
+## 6. Watching (`src/watch/`)
+
+Observation is decoupled from the agent loop:
+
+- **Primary:** `prismarine-viewer` serves a web page (first- or third-person view of the bot's
+  world). Open a browser tab to peek; close it and nothing changes for the agent. The human sees
+  real Minecraft; only the agent sees `block_142`.
+- **Alternative:** join the same server with a real client and spectate.
+
+Watching costs zero tokens and never blocks the agent.
+
+## 7. External interfaces
+
+| Interface                                       | Direction  | Notes                                                                                        |
+| ----------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------- |
+| Minecraft Java server (protocol via Mineflayer) | both       | Version pinned to one Mineflayer supports; see `docs/GOTCHAS.md`. Only `src/mc/` touches it. |
+| EvilEye in-engine harness (future)              | both       | Implements the adapter wire contract; the gating dependency for P6.                          |
+| LLM API (Anthropic)                             | out        | Only from `src/planner/`. Prompt caching required. No tools.                                 |
+| prismarine-viewer HTTP                          | in (human) | Local port, no auth; do not expose publicly.                                                 |
+| Filesystem `data/`                              | both       | Skills (tracked) and runtime logs / params / label table (ignored).                          |

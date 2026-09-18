@@ -1,0 +1,6 @@
+# .gitignore is honoured automatically by prettier 3; this covers the rest.
+package-lock.json
+dist/
+build/
+data/runtime/
+*.tsbuildinfo
