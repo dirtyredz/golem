@@ -208,6 +208,79 @@ exercised by running code.
   must not couple to `watch/`'s internals; WebSocket/socket.io — bidirectional is the wrong shape
   for a reader, SSE reconnects and resumes for free.
 
+## ADR-020 — Dashboard charts are hand-rolled inline SVG, no charting dependency
+
+- **Context:** ARCHITECTURE §8a.2 asks the Stats panel for vitals trends, a deaths timeline,
+  discovery-rate vs. ground truth, cumulative cost, and throughput per epoch — five small charts
+  in one panel of a four-panel grid. The obvious move is a charting library (Recharts, Chart.js,
+  visx); the dashboard is a self-contained package (ADR-018), so the dependency would be its own,
+  but it would still be the largest thing in the bundle by far.
+- **Decision:** Charts are **hand-rolled inline SVG React components** under
+  `client/src/charts/` — one mark per file (`Sparkline`, `LineChart`, `ColumnChart`, `BarRow`,
+  `EventTimeline`, `StatTile`) over pure `scale` / `hover` helpers and one shared tooltip. Colour is
+  a small validated palette (four categorical slots stepped per light/dark surface, a fixed
+  status pair) as CSS custom properties in `styles.css`, so charts theme with the app. Every
+  plotted chart carries the hover layer (crosshair / per-mark tooltip), a legend for ≥2 series,
+  and a table or visible values as the non-hover read. The Stats panel itself is split into one
+  section per metric (`client/src/stats/`), composed by `StatsPanel.tsx`.
+- **Rationale:** at this grain (≤ ~100 points, five forms) a library buys nothing the ~700 lines
+  of primitives do not, and costs a 100–300 kB dependency, its own theming layer to fight, and a
+  second opinion on marks. Inline SVG keeps the package lean, the marks exactly to spec (thin
+  lines, capped columns, surface rings, recessive hairline grid), and the dual-view `DualId`
+  renderable inside tooltips and tile labels — which a library's string-label API would not allow.
+- **Revisit when:** a chart needs zoom/brush, >1k points, or a form the primitives do not cover
+  (heatmap, scatter). Then add the library to the **dashboard's** `package.json`, never the root.
+- **Rejected:** Recharts / Chart.js / visx now — weight and theming friction for five small
+  charts; a canvas renderer — no DOM for the dual-view labels in tooltips; drawing charts in the
+  Viewport panel's iframe — wrong panel, and it couples stats to the viewer being up.
+
+## ADR-018 — Dashboard framework: React + Vite + zustand SPA over a thin read-only express reader, as a self-contained package
+
+- **Context:** ROADMAP P7 and ARCHITECTURE §8 name the observability dashboard — four panels
+  (Viewport, Stats, Decisions, Logs) over what George already emits, with the dual
+  opaque-vs-ground-truth view. `docs/BACKLOG.md` left the framework "deferred, a build-phase
+  decision," suggesting a light static SPA + SSE reusing the express/socket.io that
+  `prismarine-viewer` already pulls in. Building the first cut forced the choice, and also forced a
+  packaging choice: the first attempt bolted the browser toolchain (React/Vite/zustand/express) into
+  the **agent's root `package.json`**, which bloats the headless agent's install and made two
+  sessions collide on one manifest.
+- **Decision:**
+  1. **Framework = React 19 + Vite + zustand SPA**, served by a **thin read-only express reader**
+     that exposes a JSON snapshot (`GET /api/{config,log,groundtruth}`) plus an SSE live lane
+     (`GET /api/stream`) over the outcome log and the `stat_sample` lane. GET/HEAD only (405 on
+     anything else), no request body ever parsed, no directory traversal, no auth.
+  2. **Self-contained as its own package** (`src/dashboard/package.json`, its own `npm install` /
+     `node_modules`). The root `golem` `package.json` carries **zero** dashboard/UI dependencies and
+     no dashboard scripts — the headless agent installs none of React/Vite/zustand/express. The
+     dashboard runs via its own scripts (`dev`, `build`, `start`). Chosen over an npm workspace
+     because the root has heavy agent-only deps (mineflayer, prismarine-viewer) and the whole point
+     is to decouple the two install graphs; a workspace would re-entangle them for the sake of a
+     shared install the two halves do not otherwise need.
+  3. **Deployment target is localhost-first** — George runs on the owner's PC and the dashboard
+     binds loopback (`127.0.0.1:3008`) with no auth, inheriting the same "local only" posture as the
+     viewer (ADR-016 / BACKLOG viewer-auth note). The viewport panel embeds the `src/watch/`
+     prismarine-viewer at `:3007`.
+  4. **TypeScript stays pinned to 5.x** for the dashboard as for the agent — the toolchain must not
+     let an install pull TS 7.x.
+- **Rationale:** React + Vite + zustand is the owner's house stack across their other web apps, so
+  the dashboard is maintainable with no new context; the four panels are live/interactive (SSE
+  updates, the dual-view toggle, per-panel state) from day one, which the light option would have to
+  grow into anyway. The self-contained package keeps the agent's runtime install lean and lets the
+  dashboard evolve on its own toolchain without touching the agent manifest. The dashboard remains a
+  pure reader (ARCHITECTURE §8b, STRUCTURE debt note): it invents no record format and reaches into
+  no live agent state.
+- **Open question (deferred):** **public deployment.** George runs on the owner's PC and the owner
+  does **not** want an inbound tunnel or exposed port. A future "watch from anywhere" option is a
+  **push-to-hosted** model (the reader pushes snapshots/events outward to a hosted surface), never an
+  inbound hole into the home machine. Design deferred to a later phase; not settled here.
+- **Rejected:** a light **vanilla SPA + SSE** with no component framework (BACKLOG's original
+  suggestion) — fine for a static log tail, but the panels are interactive and the owner already
+  runs React+Vite elsewhere, so it would trade familiarity and headroom for a marginally smaller
+  bundle; bolting the UI deps into the **root manifest** (the first cut) — bloats the headless
+  agent's install and collides sessions on one file, the very problem this ADR fixes; an **npm
+  workspace** sharing one root install — re-entangles the agent and UI install graphs that this
+  decision exists to separate.
+
 ## ADR-017 — Mortality is discovered, not declared — no life stat is given
 
 - **Context:** ADR-016 fork 6 kept one thing on the "given" side of the framing/answers boundary:
