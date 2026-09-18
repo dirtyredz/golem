@@ -84,25 +84,59 @@ expensive to rediscover.
   trip is longer than that. Anything that must happen in milliseconds lives in `src/reflex/` /
   `src/mc/`, never in a planner decision.
 - **Respawn is the reset, but the process is not.** The Node process must survive death; a crash
-  on the `death` event loses the candidate epoch. Handle `kicked` / `end` with reconnect, and
-  persist ratchet state before every mutation, not after.
+  on the `death` event loses the candidate epoch. `src/mc/session.ts` handles `kicked` / `end` with
+  a backoff reconnect and auto-respawns; `src/runner/signals.ts` logs unhandled rejections instead
+  of dying. Persist ratchet state before every mutation, not after.
+- **Stopping George is a message, not a signal.** Windows delivers no SIGTERM to a detached Node
+  process and `taskkill /F` skips every shutdown hook. `npm run stop` (and the tray) talk to the
+  loopback control endpoint (`src/runner/control.ts`, `GEORGE_CONTROL_PORT`) which runs the
+  `ShutdownRegistry` — label-table flush, adapter close, and whatever `memory/` / `learning/`
+  register later. Anything with state to flush **registers a hook**; nothing relies on `exit`.
 
 ## Minecraft / Mineflayer
 
 - **Java Edition only.** Bedrock is out of scope (ADR-002).
 - **Pin ONE Minecraft version per world and pass it explicitly** (`MC_VERSION` in `.env`).
-  Mineflayer 4.39 tests 1.8.8 through 1.21.11 and 26.1, but the plugins lag: pathfinder, pvp, and
-  hawkeye are only known-good on older releases. **Proposed rig version: 1.21.4** — verify all
-  three plugins on it in P0 before writing anything against them. Never let Mineflayer auto-detect
-  the version on a modded or very new server; `minecraft-data` falls back silently and breaks
-  block/entity IDs — which the relabeling table then persists.
+  **The rig is 1.21.4 (ADR-019); 1.21.1 is the fallback.** The ceiling is `prismarine-viewer`
+  1.33.0, whose supported-versions list ends at 1.21.4 — a newer server connects fine but the
+  viewer renders wrong blocks silently. Never let Mineflayer auto-detect the version on a modded or
+  very new server; `minecraft-data` falls back silently and breaks block/entity IDs — which the
+  relabeling table then persists. `src/mc/config.ts` always passes `version`.
+- **The server must be vanilla or a CLEAN Paper 1.21.4 (Java 21).** Custom plugins that add NBT
+  to login/registry packets trigger a `PartialReadError` in the 1.21.4 protocol on login. Offline
+  mode on the LAN; George has no Mojang account.
 - **Package name is `minecrafthawkeye`, not `mineflayer-hawkeye`.** The latter does not exist on
   npm.
 - **Mineflayer and its plugins are CommonJS.** This package is `"type": "module"`; import them as
-  default imports (`import mineflayer from "mineflayer"`) and expect some plugin typings to need a
-  `createRequire` or a local `.d.ts` shim.
-- **`prismarine-viewer` pins `three@0.128.0`** and pulls express + socket.io. It is a dev/observer
+  default imports and destructure: `import pf from "mineflayer-pathfinder"; const { pathfinder,
+Movements, goals } = pf;` — `mineflayer-pvp` exposes `.plugin`, `minecrafthawkeye` exposes
+  `.default` (its `export default` under CJS interop). All three type-check against their bundled
+  `.d.ts` with `esModuleInterop`; no shim was needed in P0. Load each with `bot.loadPlugin(...)`
+  **after** `spawn`, and reload them on every reconnect — a reconnect is a new `Bot` object.
+- **`bot.entity.isInWater` / `isInLava` are untyped.** Mineflayer's physics plugin sets them; the
+  `prismarine-entity` typings do not declare them. `src/mc/perception.ts` casts; do not "fix" the
+  cast by importing internals.
+- **`prismarine-viewer` pins `three@0.128.0`** and pulls express + socket.io. It is an observer
   tool; keep it in `src/watch/` only so a viewer breakage never takes the agent down.
+- **The viewer is optional at runtime and must NEVER crash the bot.** `src/watch/viewport.ts`
+  loads `prismarine-viewer` with a lazy `import()` in a try/catch and treats a missing module, a
+  failed native build, or a busy port as "run headless, log a warning". **`prismarine-viewer`
+  hard-requires the native `canvas` package even for the web viewer** (`viewer/lib/entities.js`)
+  but lists it only as a devDependency, so it is a direct dependency here (`canvas` ^3, which ships
+  a prebuilt binary for Windows x64 / Node 22 — no node-gyp build was needed). If a future
+  `npm install` has to compile it and fails, the bot still runs; the log says "running headless".
+  Keep the isolation: no code path from `watch/` may reject into `index.ts`. `viewer.mineflayer()`
+  also calls `http.listen(port)` with no error handler, so an `EADDRINUSE` would be an uncaught
+  exception — `viewport.ts` probes the port first. Its bundled `index.d.ts` `versions` type is
+  stale (ends at 1.18.1); do not type against it.
+- **`spawn` fires before the chunks arrive.** A snapshot taken on the `spawn` event sees zero
+  blocks. `src/mc/session.ts` waits for `bot.waitForChunksToLoad()` (bounded to 10 s) before
+  announcing a body or a respawn, so `session: connected` / `respawned` mean "the ground is there".
+- **A plugin still listens to the deprecated `physicTick`.** Mineflayer prints one warning per
+  bot about it at spawn; it is one of the three plugins, not our code. Harmless.
+- **The label table is only as honest as `worldId`.** It is derived from the login packet's
+  `worldState.hashedSeed` (`src/mc/world-id.ts`); a server that omits it degrades the id to
+  host/port/version and a regenerated world would inherit the old permutation. The log warns.
 - **The relabeling table must be stable across sessions AND regenerated per world.** Same world,
   same IDs, or lessons lose meaning. New world, new permutation, or the calibration run inherits
   the previous run's tags.

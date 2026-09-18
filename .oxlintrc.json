@@ -11,7 +11,8 @@
         "src/reflex/**",
         "src/memory/**",
         "src/learning/**",
-        "src/optimizer/**"
+        "src/optimizer/**",
+        "src/runner/**"
       ],
       "rules": {
         "no-restricted-imports": [
@@ -23,7 +24,12 @@
                 "message": "Only src/probe/ and src/watch/ may un-relabel. The agent layers import from src/adapter/index.js only."
               },
               {
-                "group": ["**/adapter/labels", "**/adapter/labels.js"],
+                "group": [
+                  "**/adapter/labels",
+                  "**/adapter/labels.js",
+                  "**/adapter/label-table",
+                  "**/adapter/label-table.js"
+                ],
                 "message": "The label minter takes real names as input; agent layers may not hold it."
               },
               {

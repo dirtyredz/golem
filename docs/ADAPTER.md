@@ -2,7 +2,10 @@
 
 The single interface `src/mc/` implements today and the EvilEye in-engine harness implements later.
 Types live in `src/adapter/`; this page is the map of what they mean and why. Status: **contract
-defined, no implementation** (ROADMAP P0 builds the Mineflayer side).
+defined; the Mineflayer side implements the P0 subset** (`navigate` / `move` / `look` / `wait` /
+`stop` / `respawn`, the bounded snapshot, the P0 events; see `src/mc/README.md`). The label table
+is implemented in `src/adapter/label-table.ts` (privileged, outside the barrel, game-agnostic so
+the EvilEye client reuses it).
 
 ## What it is, in one line
 
@@ -108,8 +111,15 @@ discriminated unions). The interface is therefore the in-process API for Minefla
 message schema for a socket to an in-engine harness, unchanged. The framing (JSON over WebSocket,
 request ids, event fan-out) is BACKLOG P2 and does not change these types.
 
-## Deferred to implementation (P0/P1)
+## Settled by the P0 implementation
 
-The label table implementation and its file I/O; the string filter that backs `teaching.text`; the
-exact default volume and caps; how `mc/` derives `worldId`; per-tick coalescing of `stat_changed`;
-the reflex-preempt scheduling inside the body.
+- **Label table:** `src/adapter/label-table.ts` — `<dataDir>/<worldId>/labels.json`, seeded
+  draw stream sampled lazily (see the file header), replayed and verified on load.
+- **`worldId`:** `sha256(host:port:version:hashedSeed:dimension)[0..16]` from the login packet
+  (`src/mc/world-id.ts`).
+- **Default volume and caps:** 16×8×16 half-extents (max 24×12×24), ≤32 entities, ≤512 blocks,
+  exposed faces = at least one empty neighbour.
+- **`stat_changed` coalescing:** once per physics tick, per stat, against the last emitted value.
+- **Serialization:** one action at a time; a non-preempt request queues; `preempt` cancels.
+
+Still deferred: the string filter behind `teaching.text` (P1), containers / combine surfaces (P1).

@@ -5,45 +5,57 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 
 ## Clean-room and adapter
 
-| Capability                                                                    | Status                               | Phase |
-| ----------------------------------------------------------------------------- | ------------------------------------ | ----- |
-| Game-agnostic observation/action contract (`src/adapter/`, `docs/ADAPTER.md`) | in progress — types defined, no impl | P0    |
-| Capability negotiation (`CapabilityDeclaration`)                              | in progress — types defined          | P0    |
-| Label-stripping relabeling table (opaque entity/block/item IDs, persisted)    | proposed — minter contract defined   | P0    |
-| String-channel filtering (chat, death messages, toasts, biomes, recipes)      | proposed                             | P1    |
-| Structured in-game teaching channel (`teaching.ts`), text capability-gated    | in progress — types defined          | P1    |
-| Planner LLM client with no external-knowledge tools (code-level invariant)    | proposed                             | P2    |
-| Un-relabel restricted to `probe/` and `watch/` (lint-enforced)                | done — `.oxlintrc.json` override     | P0    |
+| Capability                                                                    | Status                                                 | Phase |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------ | ----- |
+| Game-agnostic observation/action contract (`src/adapter/`, `docs/ADAPTER.md`) | in progress — types + Mineflayer impl of the P0 subset | P0    |
+| Capability negotiation (`CapabilityDeclaration`)                              | done — declared by `src/mc/capabilities.ts`            | P0    |
+| Label-stripping relabeling table (opaque entity/block/item IDs, persisted)    | done — `src/adapter/label-table.ts`, per-world, tested | P0    |
+| String-channel filtering (chat, death messages, toasts, biomes, recipes)      | proposed                                               | P1    |
+| Structured in-game teaching channel (`teaching.ts`), text capability-gated    | in progress — types defined                            | P1    |
+| Planner LLM client with no external-knowledge tools (code-level invariant)    | proposed                                               | P2    |
+| Un-relabel restricted to `probe/` and `watch/` (lint-enforced)                | done — `.oxlintrc.json` override                       | P0    |
 
 ## Minecraft body (`src/mc/`)
 
-| Capability                                                                | Status   | Phase |
-| ------------------------------------------------------------------------- | -------- | ----- |
-| Connect / reconnect to a Java Edition server at a pinned version          | proposed | P0    |
-| Respawn handling (auto-respawn, respawn event to the learning layer)      | proposed | P0    |
-| `goto` via mineflayer-pathfinder (A\*) with a learned-hazard cost table   | proposed | P0    |
-| `attack` via mineflayer-pvp; `aim` via minecrafthawkeye                   | proposed | P1    |
-| `dig` / `place` / `use` / inventory primitives                            | proposed | P1    |
-| Documented instinct list (hand-coded hazards the agent is spared) — empty | proposed | P0    |
+| Capability                                                                                     | Status                                                                  | Phase |
+| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----- |
+| Connect / reconnect to a Java Edition server at a pinned version (1.21.4, ADR-019)             | done — `session.ts`; connect + respawn verified live, reconnect not yet | P0    |
+| Respawn handling (auto-respawn, `died` / `respawned` events)                                   | done — `session.ts` + `events.ts`                                       | P0    |
+| Bounded relabeled `observe()` snapshot + `inspect()`                                           | done — `observe.ts` / `perception.ts`; teaching + containers P1         | P0    |
+| `navigate` via mineflayer-pathfinder (A\*), plus `move` / `look` / `wait` / `stop` / `respawn` | done — `actions.ts`, locomotion only; hazard cost table P1              | P0    |
+| Push events: `damaged`, `stat_changed`, `entity_appeared/left`, `block_changed`, `session`     | done — `events.ts`                                                      | P0    |
+| `attack` via mineflayer-pvp; ranged `attack` via minecrafthawkeye                              | proposed — plugins load; not dispatched                                 | P1    |
+| `break` / `place` / `interact` / inventory primitives, containers, `combine`                   | proposed — resolve `failed/unsupported`                                 | P1    |
+| Documented instinct list (hand-coded hazards the agent is spared) — empty                      | done — `src/mc/README.md`                                               | P0    |
 
 ## Watching (`src/watch/`)
 
-| Capability                                                                 | Status   | Phase |
-| -------------------------------------------------------------------------- | -------- | ----- |
-| prismarine-viewer web page (1st/3rd person), decoupled from the agent loop | proposed | P0    |
-| Spectate via a real client on the same server                              | proposed | P0    |
+| Capability                                                                 | Status                                                                                     | Phase |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ----- |
+| prismarine-viewer web page (1st/3rd person), decoupled from the agent loop | done — `viewport.ts`, lazy + failure-isolated; serves (HTTP 200), render not eyeballed yet | P0    |
+| Spectate via a real client on the same server                              | done — needs no code                                                                       | P0    |
+
+## Runner (`src/runner/`, `scripts/`)
+
+| Capability                                                                     | Status                                             | Phase |
+| ------------------------------------------------------------------------------ | -------------------------------------------------- | ----- |
+| `npm run dev` / `npm start` brings George up; `npm run stop` stops gracefully  | done — control endpoint + pid file, tested         | P1    |
+| Graceful-shutdown seam (`ShutdownRegistry`): label flush + adapter close today | done — memory/learning register into it later      | P1    |
+| Windows system-tray toggle (`npm run tray`, `scripts/george-tray.ps1`)         | done — unverified on the desktop                   | P1    |
+| P0 stand-in behaviour: observe → walk 8 voxels ahead → repeat after respawn    | done — `p0-walk.ts`, deleted when P2 planner lands | P0    |
 
 ## Dashboard (`src/dashboard/`)
 
-| Capability                                                                                    | Status   | Phase |
-| --------------------------------------------------------------------------------------------- | -------- | ----- |
-| Read-only observability web surface framing the four panels                                   | proposed | P7    |
-| Viewport panel — embeds the `src/watch/` prismarine-viewer feed                               | proposed | P7    |
-| Stats panel — vitals, resources, deaths/respawns, discovery-rate, token/cost burn, throughput | proposed | P7    |
-| Decisions panel — goal + why, skill invoked/authored, reverts fired                           | proposed | P7    |
-| Logs panel — episodic event log, skill runs, distilled lessons                                | proposed | P7    |
-| Dual opaque vs. ground-truth view (privileged un-relabel, ADR-016 fork 4)                     | proposed | P7    |
-| Reader of the episodic outcome log / ratchet / probe output (no parallel format)              | proposed | P7    |
+| Capability                                                                                                                                                                | Status                                                       | Phase |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ----- |
+| Read-only observability web surface framing the four panels (React + Vite + zustand over a thin express reader, ADR-018; `npm run dashboard`)                             | scaffold — first cut on stub data                            | P7    |
+| Viewport panel — embeds the `src/watch/` prismarine-viewer feed (URL from env; placeholder until the viewer answers)                                                      | scaffold                                                     | P7    |
+| Stats panel — vitals, resources, deaths/respawns, discovery-rate, token/cost burn, throughput                                                                             | scaffold — stub data                                         | P7    |
+| Decisions panel — goal + why, skill invoked/authored (+ next run's outcome), reverts fired                                                                                | scaffold — stub data                                         | P7    |
+| Logs panel — episodic event log, skill runs, distilled lessons, kind filter                                                                                               | scaffold — stub data                                         | P7    |
+| Dual opaque vs. ground-truth view (privileged un-relabel, ADR-016 fork 4) — `entity_7 = creeper`, with the lessons George has about it                                    | scaffold — stub `GroundTruthView`                            | P7    |
+| Reader of the episodic outcome log / ratchet / probe output (no parallel format): typed mirror in `src/dashboard/model/`, JSON snapshot + SSE (`/api/log`, `/api/stream`) | scaffold — sample sources; real `data/runtime/` tail pending | P7    |
+| Read-only hygiene (GET-only, no mutation routes, static serving locked to the built client), localhost target, host/port/URLs env-configured                              | built (ADR-018)                                              | P7    |
 
 ## Reflex (`src/reflex/`)
 

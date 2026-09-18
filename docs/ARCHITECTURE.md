@@ -378,11 +378,12 @@ legible.
 
 ## 9. External interfaces
 
-| Interface                                       | Direction  | Notes                                                                                                                  |
-| ----------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Minecraft Java server (protocol via Mineflayer) | both       | Version pinned to one Mineflayer supports; see `docs/GOTCHAS.md`. Only `src/mc/` touches it.                           |
-| EvilEye in-engine harness (future)              | both       | Implements the adapter wire contract; the gating dependency for P6.                                                    |
-| LLM API (Anthropic)                             | out        | Only from `src/planner/`. Prompt caching required. No tools.                                                           |
-| prismarine-viewer HTTP                          | in (human) | Local port, no auth; do not expose publicly.                                                                           |
-| Dashboard HTTP                                  | in (human) | Read-only view over the outcome log / ratchet / probe output; embeds the viewer. Local, no auth; same exposure caveat. |
-| Filesystem `data/`                              | both       | Skills (tracked) and runtime logs / params / label table (ignored).                                                    |
+| Interface                                       | Direction     | Notes                                                                                                                                                                                   |
+| ----------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Minecraft Java server (protocol via Mineflayer) | both          | Version pinned to one Mineflayer supports; see `docs/GOTCHAS.md`. Only `src/mc/` touches it.                                                                                            |
+| EvilEye in-engine harness (future)              | both          | Implements the adapter wire contract; the gating dependency for P6.                                                                                                                     |
+| LLM API (Anthropic)                             | out           | Only from `src/planner/`. Prompt caching required. No tools.                                                                                                                            |
+| prismarine-viewer HTTP                          | in (human)    | Local port, no auth; do not expose publicly.                                                                                                                                            |
+| Dashboard HTTP                                  | in (human)    | Read-only view over the outcome log / ratchet / probe output; embeds the viewer. Local, no auth; same exposure caveat (ADR-018). GET-only, no traversal, host/port/URLs env-configured. |
+| Filesystem `data/`                              | both          | Skills (tracked) and runtime logs / params / label table (ignored).                                                                                                                     |
+| George control endpoint (loopback TCP)          | in (operator) | `GEORGE_CONTROL_PORT` on 127.0.0.1 only; `status` / `stop` lines from `npm run stop` and the tray. Runs the shutdown hooks (label flush, adapter close; memory/learning later).         |

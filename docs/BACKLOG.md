@@ -8,11 +8,16 @@ As of 2026-09-18 nothing is built; this is the trough of decisions the proposal 
 - **[P0, partly settled by ADR-016] What does "on-screen information" include?** The contract now
   fixes the shape: unlocked recipe-book entries → `teaching.pattern` (item grid → result, opaque);
   tooltips → `inspect` attrs; advancement toasts → `teaching.milestone` (refs only; text only under
-  `teaching.text`, off on the rig); death-message cause → `cause_N`. Still open for P0: which
-  Mineflayer fields become `attr_N` on entities/blocks/self (the candidate list is every state a
-  player can see: burning, lit, open, growth stage, crouching), and the default local volume.
-- **[P0, decide in P0] Which Minecraft version is the rig?** Proposed 1.21.4 (see
-  `docs/GOTCHAS.md`); confirm pathfinder / pvp / hawkeye all behave on it before P1.
+  `teaching.text`, off on the rig); death-message cause → `cause_N`. **P0 settled the first cut**
+  (`src/mc/perception.ts`): self/entity attrs = on_fire, crouching, sprinting, on_ground (+ in_water,
+  in_lava, sneaking on self); block attrs = every block-state property (booleans/numbers as values,
+  enums as `prop=value` flags); item attrs = durability; `cause_N` = the damage-type registry id from
+  `damage_event`. Default volume 16×8×16 half-extents, ≤32 entities, ≤512 blocks. **Still open
+  [P1]:** whether entity health/posture cues beyond the flags byte are "visible", and whether the
+  death message's `cause` should replace the damage-type id.
+- **[P0, decided: ADR-019] Which Minecraft version is the rig?** 1.21.4, fallback 1.21.1. **Still
+  to confirm live [P0]:** pathfinder walks, auto-respawn, and the viewer render on 1.21.4 — the
+  code is written, no server has been connected to yet.
 - **[P1] Which invariants are truly game-agnostic?** "Never remove the block underfoot" assumes
   gravity and diggable ground; flag any invariant that would not hold in EvilEye.
 - **[P1] Fitness function shape.** Survival time, deaths/hour, goal progress, resource delta — how
@@ -68,13 +73,23 @@ outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
 
 ## Deferred work
 
-- **[P1, wanted early] Easy on/off control for George (the runner/lifecycle).** The owner needs to
-  start and stop the agent without hassle. MVP: `npm run` start/stop scripts + a Windows system-tray
-  toggle (mirror the harness `claude-rc-tray.ps1` pattern — start hidden, quit from the tray icon);
-  later a start/stop button in the dashboard (P7). Owns the process lifecycle: clean connect/
-  disconnect from the Minecraft server, and a graceful shutdown that flushes the outcome log and the
-  last-good ratchet state so nothing learned is lost on stop. ("George" = the agent's name; Golem =
-  the project.)
+- **[P1, wanted early — MVP built] Easy on/off control for George (the runner/lifecycle).**
+  `src/runner/`: `npm run dev` / `npm start` / `npm run stop` / `npm run tray`
+  (`scripts/george-tray.ps1`, hidden, start/stop/restart/quit from the tray icon). Stop is a message
+  on the loopback control endpoint that runs the `ShutdownRegistry` — the seam the outcome log
+  (P2) and the last-good ratchet (P3) register their flush into; today it flushes the label table
+  and closes the adapter. Left: a start/stop button in the dashboard (P7); a tray icon file
+  (`scripts/george.ico`, falls back to the stock icon); verifying the tray on the desktop.
+  ("George" = the agent's name; Golem = the project.)
+- **[P1] P0 body gaps to close.** `hud.container` / `hud.combine` are always `null` (no inventory
+  UI yet); `teaching` is always empty (structured teaching is P1 string-channel work);
+  `capabilities.observation.light` is false (`bot.blockAt(pos).light` exists — wire it);
+  `navigate` to an entity targets its position at call time (no follow); a non-preempt action
+  arriving while one runs **queues** rather than failing (decide whether reflex wants `blocked`);
+  `entity_left.reason` is `removed` only when `entityDead` fired first.
+- **[P1] Label table swap on world change.** A reconnect into a different world opens that world's
+  table (`mineflayer-adapter.ts`), but ids minted into the old table by in-flight events during the
+  swap are not re-minted; treat a world change as a session restart until P3 makes it matter.
 - **[P2] EvilEye in-engine harness** — lives in `projects/EvilEye`, not here; implements the adapter
   contract. Gating dependency for ROADMAP P6.
 - **[P2] Vector retrieval** — keyword top-K first; add embeddings only if retrieval quality blocks P4.
@@ -90,14 +105,49 @@ outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
   only. Not relevant while golem is pure TS; becomes relevant if the EvilEye harness (C++) is
   developed from this repo instead of `projects/EvilEye`.
 - **[P2] Viewer auth** — prismarine-viewer has none; fine on localhost, needs a proxy if ever
-  exposed. The dashboard (P7) inherits the same "local only, no auth" posture.
-- **[P7] Dashboard framework choice** — deferred, a build-phase decision, not settled here. The
-  surface is read-only over JSON, so it needs little: a **suggestion** is a small static SPA plus a
-  read-only JSON/SSE endpoint over the outcome log + ratchet + probe output, reusing the
-  express/socket.io that `prismarine-viewer` already pulls in (GOTCHAS) rather than adding a heavy
-  framework. Weigh a light option (plain + SSE) against a component framework only if the four panels
-  grow interactive. Kept a suggestion until P7.
+  exposed. The dashboard (P7) inherits the same "local only, no auth" posture (ADR-018).
+- **[P7] Dashboard framework choice** — **decided: ADR-018.** React 19 + Vite + zustand SPA over a
+  thin read-only express 5 reader (JSON snapshot + SSE), same origin, localhost on the machine
+  George runs on, no auth. First cut built in `src/dashboard/` on stub data. Follow-ups it leaves:
+  - **[P7] Wire real sources.** Replace `src/dashboard/sample/sources.ts` with a tail of
+    `data/runtime/` (outcome log, ratchet state, probe output) behind the same `DashboardSources`
+    interface, and the stub `GroundTruthView` with the persisted label table's reverse view
+    (`src/adapter/label-table.ts` once it is the one `mc/` writes). Swap point:
+    `src/dashboard/server/main.ts`.
+  - **[P7] Reconcile `src/dashboard/model/` with `src/memory/`'s real record schema** when the
+    outcome log lands (the dashboard's types are a mirror, never the source of truth). Shaping
+    assumptions to confirm are marked `ASSUMPTION` in `model/payloads.ts`: `decision.skill` is a
+    `{mode, id}` pair; `skill_run.args` is the invocation JSON verbatim; revert versions are opaque
+    strings; `lesson.sourceWindow` is a closed `seq` range; `discovery.category` is probe-owned
+    free text; `throughput.terms` breaks effort into `{wallMs, costUsd, actions}`.
+  - **[P7] `stat_sample` cadence + tap point.** The reader assumes a fixed interval decided by
+    the composition root (sample source uses 2 s); decide the real cadence and who samples.
+  - **[P2] Public deployment — undecided, not designed.** George runs on the owner's PC and the
+    owner does not want an inbound tunnel open, so if a public dashboard is ever wanted it would
+    be a **push-to-hosted** model (George pushes its emissions to a hosted store that a hosted
+    dashboard reads), not inbound to the PC. The read-only hygiene in the reader keeps that door
+    open; nothing else presumes it.
+  - **[P7] Viewport embed hardening.** The Viewport panel probes the viewer URL with an opaque
+    fetch and shows a placeholder until it answers; when `watch/` ships, confirm the iframe works
+    across the two localhost ports (prismarine-viewer's socket.io) and that
+    `DASHBOARD_VIEWPORT_URL` covers a non-default viewer port.
+  - **[P2] Client dev ergonomics.** `npm run dashboard:dev` (Vite) proxies `/api` to a running
+    `npm run dashboard`; a single "run both" script and a `dashboard:build` step in the build
+    pipeline are still manual.
 
 ## Known issues
 
-- None — no code yet. The dependency notes in `docs/GOTCHAS.md` are the closest thing.
+- **P0 live-verified in two ~40 s runs against the local 1.21.4 server** (2026-09-18): connect,
+  spawn, label table persisted and reloaded, `navigate done`, `died` (attributed) → auto
+  `respawned` → walked again, viewer HTTP 200, `npm run stop` ran every hook. **Still unverified:**
+  respawn after a console `/kill`, reconnect after a kick, the viewer actually rendering in a
+  browser (only the HTTP page was probed), and the tray on the desktop.
+- **Entity events are unbounded by volume.** `entity_appeared` / `entity_left` fire for every entity
+  the server tracks (its view distance), while `block_changed` is bounded to the max observation
+  volume. Decide in P1 whether reflex wants the same bound on entities (needs a per-tick in/out
+  scan) or keeps the wider "heard it coming" range.
+- **Spawn is hostile at night.** George died twice within 15 s of respawning during the smoke run
+  (same `cause_N`, once attributed to an `entity_N`). Expected on a survival server with no reflex
+  layer; P1's flee-on-damage rule is the fix, not a spawn-protection hack.
+- `test/` uses `node:test` via `npm test` (added in P0, ahead of the ROADMAP P1 "test runner"
+  note); no coverage of `src/mc/` beyond `world-id` because everything else needs a live bot.

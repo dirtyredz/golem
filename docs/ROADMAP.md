@@ -5,7 +5,9 @@ agent; P6 is the transfer to EvilEye and is deliberately last. P7 is the observa
 cross-cutting reader that accretes as its data sources land (viewport with `watch/` at P0, panels as
 P2/P3/P5 emit) and is drawn together once the emissions are real; it is numbered after P6 only to
 keep the EvilEye milestone's number stable, not because it depends on the transfer. Status as of
-2026-09-18: proposal and scaffold only; no phase started.
+2026-09-18: **P0 built and statically verified** (body, label table, viewport, on/off runner);
+its live acceptance run against a 1.21.4 server is pending. The dashboard (P7) has a first cut on
+stub data.
 
 ## P0 — Body, adapter skeleton, watch
 
@@ -84,7 +86,9 @@ state, and probe output, with the dual opaque-vs-ground-truth view — once thos
   panel needs a datum the log lacks, the owning module emits it first (`docs/BACKLOG.md`).
 - **Prerequisite:** the emissions listed in `docs/BACKLOG.md` (planner token/cost accounting,
   machine-readable discovery + throughput, and the outcome-log record schemas) must exist first.
-- **Framework:** deferred, a build-phase decision (see `docs/BACKLOG.md`). Design-only for now.
+- **Framework:** decided (ADR-018) — React + Vite + zustand over a thin read-only express reader.
+  The first cut is built and renders all four panels from stub data; it fills with real data as
+  the emissions above land (follow-ups in `docs/BACKLOG.md`).
 - **Done when:** a human can open one page and, at a glance, watch the bot, read its last N decisions
   with the "why", see its vitals / cost / discovery-rate over time, and read each panel with both the
   opaque IDs and the real names shown side by side.

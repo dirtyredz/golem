@@ -3,6 +3,74 @@
 Format: context → decision → rationale → rejected alternatives. All are **proposed** as of
 2026-09-18; none has been exercised by running code yet.
 
+## ADR-019 — The rig is Minecraft 1.21.4, pinned by the viewer's ceiling; 1.21.1 is the fallback
+
+- **Context:** GOTCHAS proposed 1.21.4 "pending P0 verification". P0 had to fix one version for
+  the label table (a version change changes block/entity registries, which the table persists) and
+  for the four Minecraft packages to agree on. Mineflayer 4.39 itself goes to 1.21.11; the plugins
+  (pathfinder 2.4.5, pvp 1.3.2, hawkeye 1.3.9) are version-agnostic over `minecraft-data`; the
+  binding constraint turned out to be **`prismarine-viewer` 1.33.0, whose supported-versions list
+  ends at exactly `1.21.4`** (`viewer/lib/version.js`). A newer server would connect but the
+  viewer would render with the wrong block models — silently, which is worse than failing.
+- **Decision:** `MC_VERSION=1.21.4`, passed to Mineflayer explicitly, never auto-detected (GOTCHAS).
+  **Fallback: 1.21.1** (also on the viewer's list and a long-lived release) if a 1.21.4 server
+  cannot be run. Do not raise `prismarine-viewer` past 1.33.0 without re-checking its list; do not
+  raise the server past 1.21.4 without raising the viewer. The dependency versions already pinned
+  in `package.json` support 1.21.4 without bumps. Java 21 is required server-side. George logs in
+  as `MC_USERNAME=George` with offline auth on a LAN server.
+- **Rationale:** the viewer is the one human window into the rig (P0 "done when: the viewer shows
+  it"); a version it cannot render defeats the phase. Everything else supports 1.21.4, so the
+  viewer's ceiling costs nothing.
+- **Rejected:** 1.21.11 (latest Mineflayer) — outside the viewer's list; auto-detecting the
+  version — `minecraft-data` falls back silently and the relabeling table would persist wrong ids;
+  1.20.x — no reason to go older than the viewer allows, and `damage_event` (1.20.2+) gives the
+  `damaged` event its attributed cause for free.
+
+## ADR-018 — Dashboard stack: React + Vite + zustand SPA over a thin read-only express reader, localhost target
+
+- **Context:** ROADMAP P7 and ARCHITECTURE §8 fixed what the dashboard shows (four panels, the
+  dual opaque-vs-ground-truth view, a pure reader of the outcome log) but left the framework as a
+  build-phase decision (BACKLOG "[P7] Dashboard framework choice"), suggesting a light vanilla
+  SPA + SSE and "a component framework only if the four panels grow interactive." The first cut is
+  now built (`src/dashboard/`).
+- **Decision:**
+  1. **Client:** React 19 + Vite + zustand, one store, one file per panel, the ground-truth join as
+     its own components (`DualId` / `DualText`). Built to `dist/dashboard-client`.
+  2. **Server:** a thin **read-only** express 5 app (`src/dashboard/server/`) serving the built
+     client and, same-origin under a configurable base (default `/api`): `GET /config`, `GET /log`
+     (JSON snapshot), `GET /groundtruth` (the legend), and `GET /stream` (SSE — replays log records
+     after `Last-Event-ID`, then carries live records and the `stat_sample` lane). One origin, one
+     process, no CORS.
+  3. **Reader data-model:** `src/dashboard/model/` mirrors the documented outcome-log envelope +
+     `kind` union (§8b) as TypeScript. It is the dashboard's contract mirror, reconciled to
+     `src/memory/`'s schema when that lands — the dashboard never defines a second format. Panels
+     are fed by `src/dashboard/sample/` (stub records + a stub `GroundTruthView`) until the
+     emissions in BACKLOG exist.
+  4. **Deployment target: localhost, no auth** — the machine George runs on, where the outcome
+     log / ratchet / probe files live; the same "local only, no auth" posture as the viewer (§9).
+     Read-only is still enforced in code because it is cheap and keeps the door open: non-GET/HEAD
+     is 405, no body parsing, static serving locked to the built client directory (no traversal,
+     no dotfiles, no listing), errors never leak a stack, path, or env. Bind host/port, the viewport
+     URL, the API base, and the client dir are env-configured with localhost defaults.
+  5. **TypeScript stays pinned to 5.x.** The React/Vite toolchain versions are chosen to work with
+     TS 5.9; the client has its own `tsconfig.json` (DOM lib, `react-jsx`, `Bundler` resolution)
+     and is excluded from the root `tsc`; `npm run typecheck` runs both.
+- **Rationale:** The four panels are live and interactive from day one (a streaming log with kind
+  filters, a live vitals lane, per-id tooltips) — exactly the trigger BACKLOG named for preferring
+  a component framework. React + Vite + zustand is the owner's house stack across their other web
+  apps, so there is nothing new to learn or maintain. Express is already in the tree transitively
+  via `prismarine-viewer`; taking it as a direct dependency (v5) is cheaper than a second HTTP
+  stack and keeps the reader thin. A single same-origin app is the simplest thing to run locally.
+- **Open question (deferred, not designed):** public deployment. George runs on the owner's PC and
+  the owner does not want an inbound tunnel, so a future public option would be **push-to-hosted**
+  — George pushes its emissions to a hosted store that a public dashboard reads — not inbound to
+  the PC. Recorded in BACKLOG; nothing here presumes it.
+- **Rejected:** a plain vanilla SPA + SSE (the earlier suggestion) — fewer dependencies, but the
+  panels are interactive now and it would diverge from the owner's stack; reusing
+  `prismarine-viewer`'s nested express — a transitive copy is not a dependency, and the dashboard
+  must not couple to `watch/`'s internals; WebSocket/socket.io — bidirectional is the wrong shape
+  for a reader, SSE reconnects and resumes for free.
+
 ## ADR-017 — Mortality is discovered, not declared — no life stat is given
 
 - **Context:** ADR-016 fork 6 kept one thing on the "given" side of the framing/answers boundary:
