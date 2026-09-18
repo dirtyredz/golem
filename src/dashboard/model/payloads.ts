@@ -11,6 +11,14 @@ import type { AdapterEvent, FailureReason, ItemTypeId } from "../../adapter/inde
 /** Why the planner was called. */
 export type DecisionTrigger = "goal_reached" | "goal_failed" | "novel" | "periodic";
 
+/** The triggers in display order — the Decisions panel's trigger filter iterates this. */
+export const DECISION_TRIGGERS: readonly DecisionTrigger[] = [
+  "goal_reached",
+  "goal_failed",
+  "novel",
+  "periodic",
+];
+
 /** Emitted by `src/planner/`, one per LLM call. Feeds Decisions + Stats (cost burn). */
 export interface DecisionPayload {
   readonly trigger: DecisionTrigger;

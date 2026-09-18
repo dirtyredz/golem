@@ -1,112 +1,46 @@
 /**
  * Logs (ARCHITECTURE §8a.4): the episodic event log as it lands — skill runs, deaths and
- * respawns, distilled lessons, and every other record kind — one line each, newest first, with
- * a kind filter. Text goes through the dual view.
+ * respawns, distilled lessons, and every other record kind — one line each, newest first. The kind
+ * chips are interactive multi-select filters (default all on) and a dual-aware text search filters
+ * the stream live. Row text goes through the dual view; search matches opaque ids and their
+ * ground-truth labels alike. Pure reader — filter/search state is local per-viewer UI state.
  */
 
 import { useMemo, useState } from "react";
 
-import { LOG_RECORD_KINDS, type LogRecord, type LogRecordKind } from "../../../model/envelope.js";
-import { DualId } from "../groundtruth/DualId.js";
-import { DualText } from "../groundtruth/DualText.js";
+import { LOG_RECORD_KINDS, type LogRecordKind } from "../../../model/envelope.js";
+import { useRecordMatcher } from "../groundtruth/record-search.js";
+import { SearchBox } from "../controls/SearchBox.js";
+import { FilterChips } from "../controls/FilterChips.js";
 import { useDashboardStore } from "../store/dashboard-store.js";
+import { LogSummary } from "./LogSummary.js";
 import { PanelFrame } from "./PanelFrame.js";
-
-function Summary({ record }: { readonly record: LogRecord }) {
-  switch (record.kind) {
-    case "decision":
-      return <DualText text={`${record.payload.trigger}: ${record.payload.goal}`} />;
-    case "skill_run": {
-      const p = record.payload;
-      return (
-        <>
-          <code>{p.skillId}</code> {p.outcome}
-          {p.reason ? ` (${p.reason})` : ""} · {p.durationMs} ms
-          {p.retries > 0 ? ` · ${p.retries} retries` : ""} ·{" "}
-          <DualText text={JSON.stringify(p.args)} />
-        </>
-      );
-    }
-    case "revert":
-      return (
-        <>
-          <code>{record.payload.subject.id}</code> v{record.payload.fromVersion} → v
-          {record.payload.toVersion} ({record.payload.trigger.replaceAll("_", " ")})
-        </>
-      );
-    case "lesson":
-      return (
-        <>
-          <strong>{record.payload.lessonId}</strong> ({Math.round(record.payload.confidence * 100)}
-          %): <DualText text={record.payload.text} />
-        </>
-      );
-    case "died": {
-      const p = record.payload;
-      return (
-        <>
-          died
-          {p.cause ? (
-            <>
-              {" "}
-              of <DualId id={p.cause} />
-            </>
-          ) : null}
-          {p.source.kind === "entity" ? (
-            <>
-              {" "}
-              from <DualId id={p.source.type} />
-            </>
-          ) : null}
-          {p.source.kind === "block" ? (
-            <>
-              {" "}
-              at <DualId id={p.source.type} />
-            </>
-          ) : null}{" "}
-          at ({p.position.x}, {p.position.y}, {p.position.z})
-        </>
-      );
-    }
-    case "respawned":
-      return (
-        <>
-          respawned at ({record.payload.position.x}, {record.payload.position.y},{" "}
-          {record.payload.position.z})
-        </>
-      );
-    case "discovery":
-      return (
-        <>
-          {record.payload.category}: {record.payload.discovered} / {record.payload.total}
-        </>
-      );
-    case "throughput":
-      return (
-        <>
-          epoch {record.payload.epoch}: {record.payload.progressPerEffort.toFixed(2)}
-        </>
-      );
-    default:
-      return null;
-  }
-}
 
 export function LogsPanel() {
   const records = useDashboardStore((s) => s.records);
-  const [hidden, setHidden] = useState<ReadonlySet<LogRecordKind>>(new Set());
+  const matcher = useRecordMatcher();
+  const [shown, setShown] = useState<ReadonlySet<LogRecordKind>>(() => new Set(LOG_RECORD_KINDS));
+  const [query, setQuery] = useState("");
+
+  const counts = useMemo(() => {
+    const map = new Map<LogRecordKind, number>();
+    for (const record of records) map.set(record.kind, (map.get(record.kind) ?? 0) + 1);
+    return map;
+  }, [records]);
+
   const visible = useMemo(
-    () => records.filter((r) => !hidden.has(r.kind)).reverse(),
-    [records, hidden],
+    () => records.filter((r) => shown.has(r.kind) && matcher(r, query)).reverse(),
+    [records, shown, query, matcher],
   );
 
   const toggle = (kind: LogRecordKind) =>
-    setHidden((prev) => {
+    setShown((prev) => {
       const next = new Set(prev);
       if (next.has(kind)) next.delete(kind);
       else next.add(kind);
       return next;
     });
+  const setAll = (all: boolean) => setShown(all ? new Set(LOG_RECORD_KINDS) : new Set());
 
   return (
     <PanelFrame
@@ -117,19 +51,19 @@ export function LogsPanel() {
         </span>
       }
     >
-      <div className="filters">
-        {LOG_RECORD_KINDS.map((kind) => (
-          <button
-            key={kind}
-            type="button"
-            className={`chip chip-${kind} ${hidden.has(kind) ? "chip-off" : ""}`}
-            onClick={() => toggle(kind)}
-            aria-pressed={!hidden.has(kind)}
-          >
-            {kind}
-          </button>
-        ))}
-      </div>
+      <FilterChips
+        values={LOG_RECORD_KINDS}
+        counts={counts}
+        active={shown}
+        onToggle={toggle}
+        onSetAll={setAll}
+      />
+      <SearchBox
+        value={query}
+        onChange={setQuery}
+        placeholder="search logs…"
+        note={`${visible.length} match${visible.length === 1 ? "" : "es"}`}
+      />
       <ol className="log-list">
         {visible.map((record) => (
           <li key={record.seq} className={`log-row log-${record.kind}`}>
@@ -138,7 +72,7 @@ export function LogsPanel() {
             </span>
             <span className={`chip chip-${record.kind}`}>{record.kind}</span>
             <span className="log-text">
-              <Summary record={record} />
+              <LogSummary record={record} />
             </span>
           </li>
         ))}

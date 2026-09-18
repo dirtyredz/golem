@@ -43,8 +43,8 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 | React 19 + Vite + zustand SPA client                                                                              | scaffold (stub data)              | P7    |
 | Viewport panel — embeds the `src/watch/` prismarine-viewer feed                                                   | scaffold (embed at `:3007`)       | P7    |
 | Stats panel — tiles + inline-SVG charts: vitals, deaths timeline, discovery vs. truth, cost, throughput (ADR-020) | in progress — charts on stub data | P7    |
-| Decisions panel — goal + why, skill invoked/authored, reverts fired                                               | scaffold (stub data)              | P7    |
-| Logs panel — episodic event log, skill runs, distilled lessons                                                    | scaffold (stub data)              | P7    |
+| Decisions panel — goal + why (rationale collapses per-row, collapsed by default + expand/collapse-all), trigger multi-select filter, dual-aware text search over goal/rationale; skill invoked/authored, reverts fired | interactive on stub data          | P7    |
+| Logs panel — episodic event log; interactive kind multi-select chips with per-kind counts + all/none, dual-aware text search (matches opaque id and ground-truth label), header count tracks the filtered view | interactive on stub data          | P7    |
 | Dual opaque vs. ground-truth view (privileged un-relabel, ADR-016 fork 4)                                         | scaffold (stub view)              | P7    |
 | Reader of the episodic outcome log / ratchet / probe output (no parallel format)                                  | proposed (real sources: P7)       | P7    |
 
