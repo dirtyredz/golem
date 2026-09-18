@@ -114,9 +114,12 @@ below it, and each is invoked only when the one below cannot handle the situatio
   rewrites the skill from the error text; during reflection, distils recent episodic events into
   lessons ("entity_7 explodes at range < 3") and may **propose** a new reflex rule or a new param
   dimension (qualitative). It never sets param values — that is the optimizer's job.
-- **Model routing:** Haiku or Sonnet by default. Opus is reserved and reached only through an
-  explicit "hard moment" trigger (repeated failure across N attempts, long-horizon planning). Prompt
-  caching on the system prompt and the skill-signature block keeps per-call cost flat.
+- **Model routing (built, P2, ADR-023):** a default model (`PLANNER_MODEL`, Haiku-class) for routine
+  decisions, escalating to a hard-tier model (`PLANNER_HARD_MODEL`, Sonnet — the owner's choice over
+  the ADR-008 "Opus" letter) on a hard moment (repeated failure, ≥3 consecutive). Both read from env.
+  Prompt caching on the stable system+skill-signatures prefix keeps per-call cost flat. The tool set
+  is exactly `use_skill` + `author_skill` and nothing else — the clean-room invariant is enforced in
+  code and by a test (ADR-022), not by the prompt.
 
 ### Layer 2 — Skill library (`src/skills/` runtime, `data/skills/` content)
 
@@ -243,8 +246,18 @@ Per-call cost is flat because context is bounded and the static part is cached. 
 
 The headless structured-state design is the whole win: no screenshots are needed to navigate,
 fight, or read inventory, so there is no vision cost and no per-frame latency. Figures are rough
-order-of-magnitude estimates at 2026 list prices and should be re-derived once the prompt budget is
-fixed in P2.
+order-of-magnitude estimates at 2026 list prices.
+
+**P2 fixed the prompt budget's shape but not yet its dollar figure.** `src/planner/prompt.ts` is a
+pure, bounded assembly (cached frame + capped skill signatures as the stable prefix; fresh capped
+snapshot + goal + last-N failures + top-K lessons), so the per-call **token** count is flat by
+construction regardless of run length — `test/planner-prompt.test.ts` proves it does not grow with
+history. Per-call **cost** is computed on every `decision` record from a model→rate table
+(`src/planner/pricing.ts`; Haiku $1/$5, Sonnet $2/$10 per MTok in/out, cache read ≈0.1×). The dollar
+rows above will be re-derived from the first **billed** run: the bounded live check confirmed the
+planner fires event-driven and issues well-formed requests with the clean tool set, but the org's
+API key is not workspace-scoped, so real token/cost numbers await a workspace-scoped key /
+`ANTHROPIC_WORKSPACE_ID` (see `docs/GOTCHAS.md`).
 
 ## 6. The probe — measuring discoverability (`src/probe/`)
 

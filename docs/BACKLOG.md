@@ -67,20 +67,19 @@ already emits. Each item below is a datum a panel needs that the owning module d
 the emission is the owning module's job, not the dashboard's. All records share the episodic
 outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
 
-- **[P2] Outcome-log record schema.** `src/memory/` owns the append-only log but its record shapes
-  are "deferred to implementation." Fix the common envelope and the discriminated `kind` union
-  (`decision`, `skill_run`, `revert`, `lesson`, `discovery`, `throughput`, plus mirrored `died` /
-  `respawned`). This schema is the dashboard's contract; define it when the log lands.
-- **[P2] Planner `decision` record with per-call token/cost accounting.** `src/planner/` must log,
-  per call: trigger, model, goal chosen, the **rationale** (the "why" it already reasons out),
-  skill selected or authored, and `tokens` {input, output, cached} + computed `costUsd`. Token/cost
-  accounting is referenced by the cost model (ARCHITECTURE §5, ADR-008) but **nothing currently
-  emits it** — it is the source for both the Decisions panel and the token/cost-burn stat.
-- **[P2] Skill-run record.** `src/skills/` executor emits `skill_run` (skill id, args, outcome,
-  `FailureReason`, retries, `durationMs`). Conceptually already "every skill run" in the log; needs
-  a defined shape.
-- **[P2] Lesson record.** `src/memory/` reflection emits `lesson` (id, distilled opaque text, source
-  event window, confidence, supersedes) so the Logs panel can show lessons as they are distilled.
+- **[P2] Outcome-log record schema — done.** Fixed in `src/memory/outcome-log.ts` (ADR-024): the
+  common envelope (`seq`, `tick`, `wallClock`) plus the discriminated `kind` union (`decision`,
+  `skill_run`, `lesson`, `discovery`, plus mirrored `died` / `respawned`). `revert` and `throughput`
+  are not emitted yet (P3/P4 below). This is the dashboard's contract.
+- **[P2] Planner `decision` record with per-call token/cost accounting — done.**
+  `src/planner/planner.ts` emits the `decision` record (trigger, model, goal, rationale, skill
+  selected/authored); `src/planner/pricing.ts` computes `tokens` {input, output, cached} →
+  `costUsd`. **Caveat:** the org's API key isn't workspace-scoped, so real calls 400 before
+  generation — no tokens billed yet, so real per-call numbers are still unobserved.
+- **[P2] Skill-run record — done.** Emitted by the agent loop (`src/planner/loop.ts`) on the
+  executor's behalf (skill id, args, outcome, `FailureReason`, retries, `durationMs`).
+- **[P2] Lesson record — done.** `src/memory/lessons.ts` emits `lesson` (id, distilled opaque text,
+  source event window, confidence, supersedes), mirrored to the outcome log.
 - **[P3] Revert record.** `src/learning/` already writes a "reverted because…" entry; give it a
   machine-readable shape (subject, from→to version, trigger, fitness before/after) for the Decisions
   and Logs panels.
@@ -136,7 +135,12 @@ outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
   swap are not re-minted; treat a world change as a session restart until P3 makes it matter.
 - **[P2] EvilEye in-engine harness** — lives in `projects/EvilEye`, not here; implements the adapter
   contract. Gating dependency for ROADMAP P6.
-- **[P2] Vector retrieval** — keyword top-K first; add embeddings only if retrieval quality blocks P4.
+- **[P2] Vector retrieval** — keyword top-K shipped (`src/memory/retrieval.ts`); add embeddings only
+  if retrieval quality blocks P4.
+- **[P2] Skill executor isolation** — the executor (`src/skills/executor.ts`) enforces a hard
+  timeout and a capability-limited ctx, not true VM/worker isolation; a skill calls the live
+  in-process adapter. True isolation is deferred; the reflex layer (P1) is the real safety boundary
+  in the meantime.
 - **[P2] Local / open-weight planner** — would make the cost table near zero; evaluate once the
   prompt budget is fixed.
 - **[P2] Model-weight fine-tuning / RL on outcome data** — research track only; ADR-004 chose

@@ -11,16 +11,22 @@
 import { createMineflayerBundle } from "./mc/mineflayer-adapter.js";
 import { loadMcConfig } from "./mc/config.js";
 import { openMemoryStore } from "./memory/store.js";
+import { openOutcomeLog } from "./memory/outcome-log.js";
+import { createPlannerClient } from "./planner/client.js";
+import { startAgentLoop } from "./planner/loop.js";
+import { Planner } from "./planner/planner.js";
 import { guardAdapter } from "./reflex/invariants/guard.js";
 import { ReflexParamStore } from "./reflex/params.js";
 import { startReflexLayer } from "./reflex/reflex-layer.js";
 import { loadRunnerConfig, startControlEndpoint } from "./runner/control.js";
-import { runP0Walk } from "./runner/p0-walk.js";
 import { ShutdownRegistry } from "./runner/shutdown.js";
 import { installSignalHandlers } from "./runner/signals.js";
+import { loadSkills } from "./skills/loader.js";
 import { startViewport } from "./watch/viewport.js";
 
 const FLUSH_INTERVAL_MS = 30_000;
+/** Authored skills are version-controlled here (one file per skill), distinct from data/runtime. */
+const SKILLS_DIR = "data/skills";
 
 try {
   process.loadEnvFile(".env");
@@ -61,6 +67,12 @@ async function main(): Promise<void> {
     stats: bundle.agent.capabilities.stats,
   });
   shutdown.register("memory flush", () => memory.persist());
+  // The episodic outcome log: append-only per world, the dashboard's contract (P2).
+  const outcomeLog = await openOutcomeLog({
+    dataDir: config.dataDir,
+    worldId: bundle.labels.worldId,
+  });
+  shutdown.register("outcome log flush", () => outcomeLog.flush());
   const flushTimer = setInterval(() => {
     void bundle.labels
       .persist()
@@ -68,6 +80,9 @@ async function main(): Promise<void> {
     void memory
       .persist()
       .catch((error: unknown) => log(`memory flush failed: ${(error as Error).message}`));
+    void outcomeLog
+      .flush()
+      .catch((error: unknown) => log(`outcome log flush failed: ${(error as Error).message}`));
   }, FLUSH_INTERVAL_MS);
   shutdown.register("flush timer", () => clearInterval(flushTimer));
 
@@ -91,8 +106,32 @@ async function main(): Promise<void> {
   });
   shutdown.register("reflex layer", () => reflex.stop());
 
-  const stopWalk = runP0Walk(agent, tagged("[p0]"));
-  shutdown.register("p0 walk", stopWalk);
+  // The planner brain (P2). It authors and selects skills, event-driven, over a bounded context.
+  // Without a key George still lives on reflexes; the planner simply does not run.
+  const apiKey = process.env["ANTHROPIC_API_KEY"];
+  if (apiKey) {
+    const index = await loadSkills(SKILLS_DIR, tagged("[skills]"));
+    tagged("[skills]")(`loaded ${index.count()} skill(s) from ${SKILLS_DIR}`);
+    const workspaceId = process.env["ANTHROPIC_WORKSPACE_ID"];
+    const planner = new Planner({
+      client: createPlannerClient(apiKey, workspaceId ? { workspaceId } : {}),
+      model: process.env["PLANNER_MODEL"] ?? "claude-haiku-4-5",
+      hardModel: process.env["PLANNER_HARD_MODEL"] ?? "claude-sonnet-5",
+      log: tagged("[planner]"),
+    });
+    const loop = startAgentLoop({
+      agent,
+      planner,
+      index,
+      skillsDir: SKILLS_DIR,
+      lessons: memory.lessons,
+      outcomeLog,
+      log: tagged("[planner]"),
+    });
+    shutdown.register("agent loop", () => loop.stop());
+  } else {
+    log("ANTHROPIC_API_KEY unset — planner disabled; George runs on reflexes only");
+  }
 
   log(`George is up; viewport ${viewport.url}; stop with \`npm run stop\``);
   // The bot socket and the control endpoint keep the loop alive; we return only once a stop

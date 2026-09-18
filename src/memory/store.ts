@@ -11,18 +11,26 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import type { StatDeclaration } from "../adapter/index.js";
+import { LessonStore, type LessonRecord } from "./lessons.js";
 import { MortalityLearner, type MortalityRecord } from "./mortality.js";
 import { TagStore, type TagRecord } from "./tags.js";
 
+/**
+ * The distilled-memory snapshot: tags, mortality, and lessons flushed together as one small file.
+ * Version 2 added `lessons` (P2); a version-1 file (tags + mortality only) still loads — its
+ * lessons are simply empty. The high-volume episodic stream lives separately in `outcome-log.ts`.
+ */
 interface MemoryFile {
-  readonly version: 1;
+  readonly version: 1 | 2;
   readonly tags: readonly TagRecord[];
   readonly mortality: MortalityRecord;
+  readonly lessons?: readonly LessonRecord[];
 }
 
 export interface MemoryStore {
   readonly tags: TagStore;
   readonly mortality: MortalityLearner;
+  readonly lessons: LessonStore;
   persist(): Promise<void>;
 }
 
@@ -36,13 +44,18 @@ export interface MemoryStoreOptions {
 function isMemoryFile(value: unknown): value is MemoryFile {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
-  return v["version"] === 1 && Array.isArray(v["tags"]) && typeof v["mortality"] === "object";
+  return (
+    (v["version"] === 1 || v["version"] === 2) &&
+    Array.isArray(v["tags"]) &&
+    typeof v["mortality"] === "object"
+  );
 }
 
 export async function openMemoryStore(options: MemoryStoreOptions): Promise<MemoryStore> {
   const filePath = join(options.dataDir, options.worldId, "memory.json");
   const tags = new TagStore();
   const mortality = new MortalityLearner(options.stats);
+  const lessons = new LessonStore();
   let dirty = false;
 
   let parsed: unknown;
@@ -55,6 +68,7 @@ export async function openMemoryStore(options: MemoryStoreOptions): Promise<Memo
     if (!isMemoryFile(parsed)) throw new Error(`memory ${filePath}: unrecognised file shape`);
     tags.load(parsed.tags);
     mortality.load(parsed.mortality);
+    if (parsed.lessons) lessons.load(parsed.lessons);
   }
   tags.onChange(() => {
     dirty = true;
@@ -62,13 +76,22 @@ export async function openMemoryStore(options: MemoryStoreOptions): Promise<Memo
   mortality.onChange(() => {
     dirty = true;
   });
+  lessons.onChange(() => {
+    dirty = true;
+  });
 
   return {
     tags,
     mortality,
+    lessons,
     async persist() {
       if (!dirty) return;
-      const file: MemoryFile = { version: 1, tags: tags.all(), mortality: mortality.toRecord() };
+      const file: MemoryFile = {
+        version: 2,
+        tags: tags.all(),
+        mortality: mortality.toRecord(),
+        lessons: lessons.toRecords(),
+      };
       await mkdir(dirname(filePath), { recursive: true });
       await writeFile(filePath, JSON.stringify(file, null, 1), "utf8");
       dirty = false;

@@ -9,7 +9,11 @@ keep the EvilEye milestone's number stable, not because it depends on the transf
 tested), the P1 body actions, the hazard-tag → cost-table seam, and the mortality learner, each
 piece fired live against the 1.21.4 server (flee on `damaged`, lava → `harmful` → `lethal` →
 impassable, zombie → `threat` → engage/avoid, hawkeye shot landed). The "survive a night on
-reflexes alone" acceptance run is pending. The dashboard (P7) has a first cut on stub data.
+reflexes alone" acceptance run is pending. **P2 built** — skill library, planner, retrieval, and the
+episodic outcome log; the P0 walk is retired in favour of the event-driven loop. Checks are green and
+a bounded live run confirmed event-driven firing with the clean tool set, but the org's API key isn't
+workspace-scoped yet, so real per-call token/cost numbers are still pending. The dashboard (P7) has a
+first cut on stub data.
 
 ## P0 — Body, adapter skeleton, watch
 
@@ -43,6 +47,14 @@ reflexes alone" acceptance run is pending. The dashboard (P7) has a first cut on
 - `src/memory/`: episodic outcome log, lessons store, top-K keyword retrieval.
 - **Done when:** the bot sets its own goals, writes and reuses skills, and the per-call token
   count is flat across an hour of play. Cost table re-derived from real numbers.
+- **Status:** built. `src/skills/`, `src/planner/`, and the `src/memory/` additions (outcome log,
+  lessons, top-K keyword retrieval) are in place; `src/index.ts` wires the planner and runs the
+  event-driven loop in place of the deleted `p0-walk.ts`, with P1 reflex still underneath. Tests
+  (tool-set invariant, prompt-budget, executor sandbox, outcome-log schema) are green; a bounded
+  live run confirmed event-driven firing on bootstrap with exactly the clean tool set. **Still
+  open:** the flat per-call-token observation across an hour and the re-derived cost table — real
+  calls 400 until the API key is workspace-scoped (`ANTHROPIC_WORKSPACE_ID`), so no tokens have
+  been billed yet.
 
 ## P3 — Learning loop (the ratchet)
 

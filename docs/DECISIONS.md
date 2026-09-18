@@ -1,7 +1,76 @@
 # DECISIONS — architecture decision records (newest first)
 
 Format: context → decision → rationale → rejected alternatives. ADR-001..019 were proposed on
-2026-09-18; ADR-020/021 were made while building P1 and are exercised by running code.
+2026-09-18; ADR-020/021 were made while building P1 and ADR-022..024 while building P2, and are
+exercised by running code.
+
+## ADR-024 — The episodic outcome log schema: one envelope, a discriminated `kind` union, append-only JSONL
+
+- **Context:** P2 had to give `src/memory/` the append-only episodic log the ratchet (P3), optimizer
+  (P4), probe (P5), retrieval, and the dashboard (P7) all read. The dashboard branch already built a
+  `model/` mirror of the shape ARCHITECTURE §8b described but nothing had written it. The schema had
+  to be fixed now because it is a cross-module contract, not a private detail.
+- **Decision:** `src/memory/outcome-log.ts` defines a common envelope `{ seq, tick, wallClock }` and
+  a discriminated `kind` union — `decision`, `skill_run`, `lesson`, `discovery`, plus mirrored
+  `died` / `respawned` (`revert` P3, `throughput` P4 slot in later as new kinds). Storage is
+  append-only JSONL at `<dataDir>/<worldId>/outcome-log.jsonl`; `seq` is monotonic across restarts
+  (read back on open), `flush()` only appends the un-flushed tail and never rewrites. `append<K>()`
+  is type-checked per kind via a `PayloadOf<K>` map. Records are kept in memory for retrieval and the
+  live tail — that is not the prompt; "never loaded wholesale into a prompt" holds because retrieval
+  returns bounded top-K (ADR-006). Semantic lessons are a separate store (`lessons.ts`) folded into
+  the small `memory.json` snapshot (bumped to version 2, version-1 files still load); the high-volume
+  episodic stream stays out of that file.
+- **Rationale:** One envelope + `kind` is the one shape every reader already assumes; JSONL append is
+  crash-safe (a torn run loses at most the un-flushed tail) and needs no rewrite. Splitting the
+  distilled snapshot (tags/mortality/lessons, flushed together) from the raw stream keeps each
+  concern's lifecycle honest. The dashboard's `model/` types become a mirror reconciled to this
+  (BACKLOG P7), never the source.
+- **Rejected:** one growing JSON array (a rewrite per flush; not crash-safe); folding episodes into
+  `memory.json` (mixes a high-volume append stream with a small snapshot); a per-kind file (loses the
+  single ordered `seq` the ratchet and dashboard walk).
+
+## ADR-023 — Planner model routing: Haiku by default, Sonnet on hard moments (not Opus)
+
+- **Context:** ADR-008 said "Haiku/Sonnet by default, Opus only for hard moments." Building P2, the
+  owner fixed the two live models: the default and the hard tier both read from env
+  (`PLANNER_MODEL`, `PLANNER_HARD_MODEL`), and the owner chose **Sonnet**, not Opus, for the hard
+  tier — Opus per hard-moment is not worth the multiple over Sonnet for goal/skill decisions with
+  bounded context and prompt caching.
+- **Decision:** Default `PLANNER_MODEL=claude-haiku-4-5-20251001`; hard
+  `PLANNER_HARD_MODEL=claude-sonnet-5`. Both are read from env at composition (`src/index.ts`), never
+  hard-coded in the planner. A HARD trigger — `consecutiveFailures ≥ 3` (repeated failure) —
+  escalates the one call to the hard model (`src/planner/triggers.ts`, `planner.ts`). Everything else
+  runs on the default. Cost is accounted per call from a model→rate table (`pricing.ts`).
+- **Rationale:** Bounded context + caching make a Haiku-class model handle routine goal/skill picks
+  well; Sonnet is the escalation for a genuine dead-end. Env-driven means the owner retunes the
+  ladder without a code change. ADR-008's "Opus" wording is superseded by the owner's Sonnet choice
+  and recorded here so the docs and the env agree.
+- **Rejected:** Opus on hard moments (ADR-008's original letter) — several times Sonnet's cost for
+  little gain on these decisions; a fixed model in code (the owner could not retune the ladder);
+  escalating on a single failure (too twitchy — one failed navigate is normal).
+
+## ADR-022 — The clean-room tool set is a code-level invariant with a test, not a prompt rule
+
+- **Context:** ADR-009 made "no external-knowledge tools" the founding constraint and GOTCHAS
+  demanded "a test in `src/planner/` must assert the tool list is exactly the skill-authoring set."
+  P2 built the first real LLM client, so the invariant had to become enforced code.
+- **Decision:** `src/planner/client.ts` is the ONLY importer of the Anthropic SDK and exports one
+  closed, frozen set `SKILL_AUTHORING_TOOLS` = `use_skill` + `author_skill` — both custom tools with
+  an `input_schema`, neither a server tool. `createPlannerClient` calls `assertCleanToolSet` at
+  construction (defence in depth), and every planner call passes exactly this set. A guard
+  `isExternalKnowledgeTool` rejects any tool whose name/type matches a web/fetch/code-execution/
+  bash/editor/computer/memory/mcp/file/search/browser marker. `test/planner-tools.test.ts` asserts
+  the static set is exactly those two names with no external tool, that the guard rejects each
+  forbidden tool, AND that the tool list the planner actually sends on a real `decide()` call is
+  exactly the skill-authoring set.
+- **Rationale:** "A prompt-level rule is a request; an absent tool is a fact" (ADR-009). Making the
+  set a frozen constant, asserting it at construction, and testing the real request means a future
+  edit that adds a lookup tool fails the build, not the benchmark silently. A single lookup tool
+  turns discovery into recall and invalidates every probe number (GOTCHAS).
+- **Rejected:** a no-tools client with structured-output JSON (the ROADMAP's earlier "tool list is
+  empty" wording) — GOTCHAS and the owner want skill authoring expressed as the model's action
+  vocabulary, and an empty set can't express author-vs-select; trusting the system prompt to forbid
+  lookups (unverifiable, and models leak priors under instruction, ADR-010).
 
 ## ADR-021 — Reflex layer shape: intents arbitrated by priority, invariants as a guard decorator, hazards earned by evidence
 

@@ -13,7 +13,7 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 | String-channel filtering (chat, death messages, toasts, biomes, recipes)       | done — structural audit of every event/snapshot (`src/mc/string-filter.ts`); `relabelText` ready for `teaching.text` | P1    |
 | Navigation cost push (`setNavigationCosts`): learned hazards → body pathfinder | done — `src/adapter/navigation.ts`, ADR-020                                                                          | P1    |
 | Structured in-game teaching channel (`teaching.ts`), text capability-gated     | in progress — types defined                                                                                          | P1    |
-| Planner LLM client with no external-knowledge tools (code-level invariant)     | proposed                                                                                                             | P2    |
+| Planner LLM client with no external-knowledge tools (code-level invariant)     | done — `src/planner/client.ts`, exact tool set is `use_skill`/`author_skill`; tested (ADR-022)                       | P2    |
 | Un-relabel restricted to `probe/` and `watch/` (lint-enforced)                 | done — `.oxlintrc.json` override                                                                                     | P0    |
 
 ## Minecraft body (`src/mc/`)
@@ -39,12 +39,12 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 
 ## Runner (`src/runner/`, `scripts/`)
 
-| Capability                                                                     | Status                                             | Phase |
-| ------------------------------------------------------------------------------ | -------------------------------------------------- | ----- |
-| `npm run dev` / `npm start` brings George up; `npm run stop` stops gracefully  | done — control endpoint + pid file, tested         | P1    |
-| Graceful-shutdown seam (`ShutdownRegistry`): label flush + adapter close today | done — memory/learning register into it later      | P1    |
-| Windows system-tray toggle (`npm run tray`, `scripts/george-tray.ps1`)         | done — unverified on the desktop                   | P1    |
-| P0 stand-in behaviour: observe → walk 8 voxels ahead → repeat after respawn    | done — `p0-walk.ts`, deleted when P2 planner lands | P0    |
+| Capability                                                                     | Status                                                               | Phase |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ----- |
+| `npm run dev` / `npm start` brings George up; `npm run stop` stops gracefully  | done — control endpoint + pid file, tested                           | P1    |
+| Graceful-shutdown seam (`ShutdownRegistry`): label flush + adapter close today | done — memory/learning register into it later                        | P1    |
+| Windows system-tray toggle (`npm run tray`, `scripts/george-tray.ps1`)         | done — unverified on the desktop                                     | P1    |
+| P0 stand-in behaviour: observe → walk 8 voxels ahead → repeat after respawn    | done — `p0-walk.ts`, deleted now that the P2 planner loop has landed | P0    |
 
 ## Dashboard (`src/dashboard/`)
 
@@ -74,26 +74,26 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 
 ## Skills and planner
 
-| Capability                                                                  | Status   | Phase |
-| --------------------------------------------------------------------------- | -------- | ----- |
-| Skill loader, sandboxed executor with timeout, signature index              | proposed | P2    |
-| Voyager-style author → run → rewrite-on-error → store loop                  | proposed | P2    |
-| Event-driven planner triggers (goal reached / failed / novel / periodic)    | proposed | P2    |
-| Bounded-context prompt assembly to a fixed token budget                     | proposed | P2    |
-| Prompt caching on system prompt + skill signatures                          | proposed | P2    |
-| Model routing: Haiku/Sonnet default, Opus on hard-moment trigger            | proposed | P2    |
-| Reflection: compact episodic window → lessons; propose new rules/dimensions | proposed | P4    |
+| Capability                                                                  | Status                                                                                                                                                                | Phase |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| Skill loader, sandboxed executor with timeout, signature index              | done — `src/skills/loader.ts` / `executor.ts` / `signature.ts`; hard timeout + capability-limited ctx, true VM/worker isolation deferred                              | P2    |
+| Voyager-style author → run → rewrite-on-error → store loop                  | done — `src/skills/retry.ts` + `src/planner/planner.ts` (`repairSkill`); bootstrap `data/skills/wander.mjs` ships                                                     | P2    |
+| Event-driven planner triggers (goal reached / failed / novel / periodic)    | done — `src/planner/triggers.ts`; live-verified firing on bootstrap                                                                                                   | P2    |
+| Bounded-context prompt assembly to a fixed token budget                     | done — `src/planner/prompt.ts`, pure function (ADR-006); tested                                                                                                       | P2    |
+| Prompt caching on system prompt + skill signatures                          | proposed                                                                                                                                                              | P2    |
+| Model routing: Haiku/Sonnet default, Opus on hard-moment trigger            | done — `src/planner/planner.ts`; Haiku default / Sonnet on 3 consecutive failures, both from env (ADR-023); real-call verification pending a workspace-scoped API key | P2    |
+| Reflection: compact episodic window → lessons; propose new rules/dimensions | proposed                                                                                                                                                              | P4    |
 
 ## Memory (`src/memory/`)
 
-| Capability                                                                                                 | Status                                                         | Phase |
-| ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ----- |
-| Append-only episodic outcome log on disk                                                                   | proposed                                                       | P2    |
-| Hazard / threat tag store with evidence, persisted per world (`tags.ts`, `hazard-learning.ts`, `store.ts`) | done — P1                                                      | P1    |
-| Mortality learner — the fatal-stat anchor from `statsAtDeath` (`mortality.ts`, ADR-017)                    | done — anchor appeared live after two deaths (confidence 0.67) | P1    |
-| Semantic lessons store                                                                                     | proposed                                                       | P2    |
-| Top-K retrieval (keyword first; vector later)                                                              | proposed                                                       | P2    |
-| Compaction: discard raw events after they are distilled                                                    | proposed                                                       | P4    |
+| Capability                                                                                                 | Status                                                                                                                    | Phase |
+| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----- |
+| Append-only episodic outcome log on disk                                                                   | done — `src/memory/outcome-log.ts`, JSONL per world; common envelope + discriminated `kind` union (ADR-024)               | P2    |
+| Hazard / threat tag store with evidence, persisted per world (`tags.ts`, `hazard-learning.ts`, `store.ts`) | done — P1                                                                                                                 | P1    |
+| Mortality learner — the fatal-stat anchor from `statsAtDeath` (`mortality.ts`, ADR-017)                    | done — anchor appeared live after two deaths (confidence 0.67)                                                            | P1    |
+| Semantic lessons store                                                                                     | done — `src/memory/lessons.ts`; opaque text + confidence + supersedes, folded into `memory.json` v2 (v1 files still load) | P2    |
+| Top-K retrieval (keyword first; vector later)                                                              | done — `src/memory/retrieval.ts`, keyword only; vector deferred to P4                                                     | P2    |
+| Compaction: discard raw events after they are distilled                                                    | proposed                                                                                                                  | P4    |
 
 ## Learning loop (`src/learning/`)
 

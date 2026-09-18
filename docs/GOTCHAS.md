@@ -71,6 +71,45 @@ expensive to rediscover.
 - **Reflection compacts and discards.** If the episodic log is ever loaded wholesale into a prompt,
   the bounded-context guarantee is gone.
 
+## Planner, skills, and the outcome log (P2)
+
+- **The clean-room tool set is code, not a prompt — keep it that way.** `src/planner/client.ts`
+  exports one frozen set `SKILL_AUTHORING_TOOLS` (`use_skill`, `author_skill`) and is the ONLY
+  importer of the Anthropic SDK. `createPlannerClient` asserts the set at construction and every call
+  passes exactly it. `test/planner-tools.test.ts` fails the build if the set ever gains a
+  web/fetch/code-execution/bash/editor/computer/memory/mcp/file/search/browser tool, or drifts from
+  those two names — including the tools the planner actually sends on a real `decide()` call. Never
+  add a lookup tool "just for debugging" (ADR-009/ADR-022): a single one turns discovery into recall
+  and voids the probe. Debug from the outcome log.
+- **The prompt is a PURE, bounded function — do not give it history.** `src/planner/prompt.ts`
+  `assemblePrompt` caps every input (entities, block types, inventory, last N failures, top-K lessons,
+  capped+sorted skill signatures in the cached prefix). There is no run-history parameter and there
+  must never be one — appending history is the O(n²) cost bomb. `test/planner-prompt.test.ts` feeds it
+  exploding inputs and asserts the prompt does not grow. The signature block is the stable cached
+  prefix (changes only when a skill is authored); lessons are the fresh retrieved block.
+- **An org-scoped API key 400s without a workspace id.** If `ANTHROPIC_API_KEY` is scoped to the org
+  rather than a workspace, every request returns `400 invalid_request_error` ("must include the
+  anthropic-workspace-id header"). Set `ANTHROPIC_WORKSPACE_ID` in `.env` (passed as a default header
+  in `client.ts`) or use a workspace-scoped key. The 400 happens before any generation, so it costs
+  nothing — but the planner does nothing until it is fixed.
+- **The skill executor is capability-limiting + a hard timeout, NOT VM isolation.** A skill must call
+  the live, in-process adapter, so it cannot be moved behind an IPC/worker boundary. `executor.ts`
+  bounds a skill by (1) handing it only the adapter and a small `ctx` (log, abort signal, abortable
+  sleep), (2) a hard timeout that aborts a cooperative skill and abandons an uncooperative one — a
+  synchronous infinite loop with no `await` cannot be interrupted in-process, and (3) the GUARDED
+  adapter, which is the real safety boundary: even a rogue skill cannot break underfoot or path into
+  a lethal voxel. Do not "fix" the timeout by reaching for `vm` — it is not a security boundary either
+  (worker/VM isolation is a BACKLOG item).
+- **Authored skills persist to `data/skills/` (git-tracked), not `data/runtime/`.** A skill the
+  planner writes is a real file the loader will pick up next run; a repair overwrites it (cache-busted
+  re-import). A bad authored skill therefore sticks around — that is intended (the library is
+  procedural memory), but a run whose numbers matter should start from a known `data/skills/` set.
+- **The loop is event-driven with a floor interval, never per tick.** `src/planner/loop.ts` runs one
+  decision cycle at a time (observe → decide → run skill → chain), paced by `minDecisionIntervalMs`
+  and triggered by connect/respawn/novelty/periodic events. Do not wire a decision to a game tick or a
+  scan — that is the 20-calls-per-second cost bomb. Death aborts the running skill; respawn starts a
+  fresh cycle.
+
 ## Learning loop
 
 - **NEVER let the LLM live-overwrite the ratchet or the hard invariants.** The planner may write
