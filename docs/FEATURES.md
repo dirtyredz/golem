@@ -38,6 +38,7 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 | Capability                                                                                                        | Status                            | Phase |
 | ----------------------------------------------------------------------------------------------------------------- | --------------------------------- | ----- |
 | Read-only observability web surface framing the four panels                                                       | scaffold (stub data, ADR-018)     | P7    |
+| Responsive, light + dark themed v1 look — phone→tablet→desktop, token-driven theming, consistent panel chrome      | done (styling only, stub data)    | P7    |
 | Self-contained package — own `package.json`/toolchain, root carries no dashboard deps                             | scaffold (ADR-018)                | P7    |
 | Read-only express reader — JSON snapshot (`/api/{config,log,groundtruth}`) + SSE (`/api/stream`), GET/HEAD only   | scaffold (stub data)              | P7    |
 | React 19 + Vite + zustand SPA client                                                                              | scaffold (stub data)              | P7    |
