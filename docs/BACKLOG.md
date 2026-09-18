@@ -11,10 +11,11 @@ As of 2026-09-18 nothing is built; this is the trough of decisions the proposal 
   `teaching.text`, off on the rig); death-message cause → `cause_N`. **P0 settled the first cut**
   (`src/mc/perception.ts`): self/entity attrs = on_fire, crouching, sprinting, on_ground (+ in_water,
   in_lava, sneaking on self); block attrs = every block-state property (booleans/numbers as values,
-  enums as `prop=value` flags); item attrs = durability; `cause_N` = the damage-type registry id from
-  `damage_event`. Default volume 16×8×16 half-extents, ≤32 entities, ≤512 blocks. **Still open
-  [P1]:** whether entity health/posture cues beyond the flags byte are "visible", and whether the
-  death message's `cause` should replace the damage-type id.
+  enums as `prop=value` flags); item attrs = durability; `cause_N` from `damage_event`, now keyed on
+  the damage type's readable NAME (`lava`/`fall`/`mob_attack`, resolved from the login registry in
+  `src/mc/damage-types.ts`) for the privileged reverse view — the agent still only sees `cause_N`.
+  Default volume 16×8×16 half-extents, ≤32 entities, ≤512 blocks. **Still open [P1]:** whether entity
+  health/posture cues beyond the flags byte are "visible".
 - **[P0, decided: ADR-019] Which Minecraft version is the rig?** 1.21.4, fallback 1.21.1. **Still
   to confirm live [P0]:** pathfinder walks, auto-respawn, and the viewer render on 1.21.4 — the
   code is written, no server has been connected to yet.
@@ -90,10 +91,12 @@ outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
   ADR-015's utility — (progress × novelty) ÷ (time × effort) — is not emitted as a metric. Define
   the numerator (a progress signal) and denominator (effort = wall time + token cost + action count)
   and emit a `throughput` record per epoch for the Stats panel.
-- **[P7] Live sample lane.** A periodic `stat_sample` (current vitals + resource counts + cumulative
-  `costUsd`) for the "watch right now" case, sampled off the live adapter snapshot + the planner's
-  running cost counter. A convenience over data the log already records; decide the cadence and who
-  taps it (likely the composition root) when the dashboard is built.
+- **[P7] Live sample lane — cost half done, vitals still open.** The dashboard (a file reader) now
+  derives the cumulative-`costUsd` half of `stat_sample` from `decision` records
+  (`src/dashboard/server/cost-sample-source.ts`, ADR-026). The **current vitals + resource counts**
+  half is not in the log and cannot be read from a file, so it needs George (the composition root) to
+  emit periodic `stat_sample` records off the live adapter snapshot + running cost counter; decide the
+  cadence there. Until then the Vitals panel shows a clean "waiting for the live lane" state.
 
 ## Deferred work
 
@@ -154,22 +157,33 @@ outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
   developed from this repo instead of `projects/EvilEye`.
 - **[P2] Viewer auth** — prismarine-viewer has none; fine on localhost, needs a proxy if ever
   exposed. The dashboard (P7) inherits the same "local only, no auth" posture (ADR-018).
+- **[P2] Over-the-shoulder viewer follow** — stock prismarine-viewer 1.33.0's third-person web
+  client frames the bot only once and does not auto-follow (see docs/GOTCHAS.md); only first-person
+  (`VIEWER_FIRST_PERSON=1`) keeps the camera on George continuously. A true following, over-the-
+  shoulder third-person camera needs a patched/custom viewer client served from `src/watch/`.
 - **[P7] Dashboard framework choice** — **decided: ADR-018.** React 19 + Vite + zustand SPA over a
   thin read-only express 5 reader (JSON snapshot + SSE), same origin, localhost on the machine
   George runs on, no auth. First cut built in `src/dashboard/` on stub data. Follow-ups it leaves:
-  - **[P7] Wire real sources.** Replace `src/dashboard/sample/sources.ts` with a tail of
-    `data/runtime/` (outcome log, ratchet state, probe output) behind the same `DashboardSources`
-    interface, and the stub `GroundTruthView` with the persisted label table's reverse view
-    (`src/adapter/label-table.ts` once it is the one `mc/` writes). Swap point:
-    `src/dashboard/server/main.ts`.
-  - **[P7] Reconcile `src/dashboard/model/` with `src/memory/`'s real record schema** when the
-    outcome log lands (the dashboard's types are a mirror, never the source of truth). Shaping
-    assumptions to confirm are marked `ASSUMPTION` in `model/payloads.ts`: `decision.skill` is a
-    `{mode, id}` pair; `skill_run.args` is the invocation JSON verbatim; revert versions are opaque
-    strings; `lesson.sourceWindow` is a closed `seq` range; `discovery.category` is probe-owned
-    free text; `throughput.terms` breaks effort into `{wallMs, costUsd, actions}`.
-  - **[P7] `stat_sample` cadence + tap point.** The reader assumes a fixed interval decided by
-    the composition root (sample source uses 2 s); decide the real cadence and who samples.
+  - **[P7] Wire real sources — DONE (ADR-026).** `src/dashboard/server/main.ts` now injects the
+    real sources: `outcome-log-source.ts` tails `data/runtime/<worldId>/outcome-log.jsonl` behind the
+    `LogSource` interface, `cost-sample-source.ts` derives the `StatSampleSource` cost lane from
+    `decision` records, and `real-groundtruth.ts` reads the persisted label table's reverse view
+    (`openLabelTable().view`) for the dual view. The world dir is auto-discovered (newest under
+    `data/runtime/`) or pinned via `DASHBOARD_WORLD_ID`. The stub `sample/` remains only as a
+    compiling fallback. Ratchet/probe outputs are not tailed yet (those emitters are unbuilt).
+  - **[P7] Reconcile `src/dashboard/model/` with `src/memory/`'s real record schema — DONE
+    (ADR-026).** The schema was split into `src/memory/outcome-log-types.ts` (pure types) and
+    `model/payloads.ts` now **re-exports** the real `DecisionPayload` / `SkillRunPayload` /
+    `LessonPayload` / `DiscoveryPayload` / `DiedPayload` / `RespawnedPayload` (no re-declaration, so
+    no drift). The old `ASSUMPTION`s resolved against the real types: `decision` gained `hard` and a
+    `bootstrap` trigger and its `skill` is nullable; `skill_run.args` is `unknown`; `discovery` uses
+    `firstTick`/`deathsToDiscover` as non-null numbers. `revert`/`throughput` stay dashboard-forward
+    until `src/learning/`/`src/optimizer/` emit them.
+  - **[P7] `stat_sample` cadence + tap point — partly settled.** The file-reader has no live adapter
+    snapshot, so the real `StatSampleSource` emits a cost sample per `decision` (cumulative
+    `costUsd`) with empty `stats`/`resources`; the Vitals panel shows "waiting for the live lane".
+    A true live vitals/inventory lane still needs **George to emit `stat_sample` records** into the
+    log (the owning-module emission below); once it does, the reader tails them like any record.
   - **[P2] Public deployment — undecided, not designed.** George runs on the owner's PC and the
     owner does not want an inbound tunnel open, so if a public dashboard is ever wanted it would
     be a **push-to-hosted** model (George pushes its emissions to a hosted store that a hosted
@@ -215,3 +229,13 @@ stop` mid-retry stopped him gracefully in ~1.8 s (ran every hook, self-exited, n
   fixed in the process (GOTCHAS). The test-run `memory.json` was deleted afterwards.
 - `test/` uses `node:test` via `npm test` (added in P0, ahead of the ROADMAP P1 "test runner"
   note); no coverage of `src/mc/` beyond `world-id` because everything else needs a live bot.
+- **Dashboard real-data wiring live-verified (2026-09-18, ADR-026):** a short George run against the
+  local 1.21.4 server (workspace-scoped key, real Haiku calls) wrote
+  `data/runtime/25bf77081890afec/outcome-log.jsonl` (8 `decision` + 7 `skill_run` records, real
+  goals/skills/token cost) and a 62-entry `labels.json`. The dashboard auto-discovered that world and
+  served it: `GET /api/log` returned the 15 real records, `GET /api/groundtruth` the 62-entry legend
+  (`stat_4527 = health`), the SSE stream replayed records + the derived cost `stat_sample` lane
+  (cumulative `costUsd`), the client shell served, and non-GET returned 405. **Not yet exercised
+  live:** the Vitals panel with real vitals (needs the George `stat_sample` emission above), and the
+  Decisions/Logs `revert`, Stats `discovery`/`throughput` panels (emitters unbuilt — they render
+  empty). No unit tests in the dashboard package yet (no test runner there).

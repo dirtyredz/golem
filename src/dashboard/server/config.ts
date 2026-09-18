@@ -7,6 +7,7 @@
  * exposed via `GET /api/config`).
  */
 
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export interface DashboardServerConfig {
@@ -21,9 +22,16 @@ export interface DashboardServerConfig {
   readonly clientDir: string;
   /** SSE keep-alive comment cadence. */
   readonly keepAliveMs: number;
-  /** Sample-source cadences (first cut only; irrelevant once a real log tail exists). */
-  readonly sampleRecordIntervalMs: number;
-  readonly sampleStatIntervalMs: number;
+  /**
+   * George's runtime data root (`DATA_RUNTIME_DIR`, default `<repo>/data/runtime`). The real
+   * sources read `<dataDir>/<worldId>/outcome-log.jsonl` and `.../labels.json` from here.
+   */
+  readonly dataDir: string;
+  /**
+   * The world whose data to read. Optional: when unset the server auto-discovers the most recently
+   * written world under `dataDir` (`DASHBOARD_WORLD_ID` to pin one).
+   */
+  readonly worldId: string | undefined;
 }
 
 /** `src/dashboard/server/` and `dist/dashboard/server/` sit at the same depth under the repo root. */
@@ -42,6 +50,10 @@ function normalizeBase(base: string): string {
   return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
 }
 
+function resolveDataDir(raw: string): string {
+  return isAbsolute(raw) ? raw : join(REPO_ROOT, raw);
+}
+
 export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): DashboardServerConfig {
   const viewerPort = intEnv(env, "VIEWER_PORT", 3007);
   return {
@@ -51,7 +63,7 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): Dashboar
     apiBase: normalizeBase(env.DASHBOARD_API_BASE || "/api"),
     clientDir: env.DASHBOARD_CLIENT_DIR || `${REPO_ROOT}dist/dashboard-client`,
     keepAliveMs: intEnv(env, "DASHBOARD_SSE_KEEPALIVE_MS", 15000),
-    sampleRecordIntervalMs: intEnv(env, "DASHBOARD_SAMPLE_RECORD_MS", 6000),
-    sampleStatIntervalMs: intEnv(env, "DASHBOARD_SAMPLE_STAT_MS", 2000),
+    dataDir: resolveDataDir(env.DATA_RUNTIME_DIR || "data/runtime"),
+    worldId: env.DASHBOARD_WORLD_ID || undefined,
   };
 }

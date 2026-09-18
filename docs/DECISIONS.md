@@ -1,8 +1,71 @@
 # DECISIONS — architecture decision records (newest first)
 
 Format: context → decision → rationale → rejected alternatives. ADR-001..019 were proposed on
-2026-09-18; ADR-020/021 were made while building P1 and ADR-022..024 while building P2, and are
-exercised by running code.
+2026-09-18; ADR-020/021 were made while building P1, ADR-022..024 while building P2, and ADR-018 +
+ADR-025 while building the observability dashboard (P7); ADR-026 wired that dashboard onto the real
+emissions. All are exercised by running code. (The merge of the P2 and dashboard branches briefly
+left two ADR-018 and two ADR-020 blocks; the dashboard's chart ADR was renumbered to ADR-025 and the
+duplicate 018 draft dropped so every number is unique again.)
+
+## ADR-026 — The dashboard reads George's on-disk emissions directly; the model mirror imports the real schema types
+
+- **Context:** The first cut (ADR-018) ran on stub data behind the `DashboardSources` /
+  `GroundTruthView` interfaces, with `src/dashboard/model/` a hand-written mirror of the
+  outcome-log shape. P2 landed the real append-only log (ADR-024) and the persisted label table
+  (`src/adapter/label-table.ts`). The swap had to put the dashboard on real data while keeping it a
+  pure reader and removing any chance of schema drift.
+- **Decision:**
+  1. **Real sources tail the file.** The real `LogSource`
+     (`server/outcome-log-source.ts`) re-reads `<dataDir>/<worldId>/outcome-log.jsonl` on `fs.watch`
+     change and emits records whose `seq` is beyond the last seen (monotonic `seq`, robust to a
+     partial trailing line). The real `StatSampleSource` (`server/cost-sample-source.ts`) derives
+     cumulative planner cost from `decision` records — the log carries no live vitals/inventory, a
+     documented [P7] gap. The world directory is auto-discovered (newest under `data/runtime/`) or
+     pinned with `DASHBOARD_WORLD_ID`. The swap is confined to `server/main.ts`.
+  2. **Ground truth is the persisted label table's reverse view** (`openLabelTable().view`), the
+     sanctioned privileged un-relabel for the human window (ADR-016 fork 4). A missing or corrupt
+     table degrades to an empty view; the dashboard only resolves, never mints and never persists.
+  3. **The model mirror imports the real types.** The schema was split out of the file-I/O module
+     into `src/memory/outcome-log-types.ts` (pure types, no `node` runtime deps) so the browser
+     bundle imports the exact contract; `src/dashboard/model/` reconciles by **re-exporting** those
+     types, not re-declaring them. `revert` (P3) and `throughput` (P4) stay dashboard-forward until
+     `src/learning/` and `src/optimizer/` emit them.
+- **Rationale:** importing the contract makes drift impossible (STRUCTURE.md: reconcile the mirror to
+  the real types, never the reverse); tailing a file keeps the reader decoupled from the live agent
+  (no IPC, survives restarts, read-only); deriving cost from `decision` records keeps the sample lane
+  honest without a live tap the file-reader cannot have.
+- **Rejected:** re-declaring the payload types in the mirror (a parallel format that drifts — the
+  exact failure the split prevents); importing `openOutcomeLog` to read the file (drags the writer
+  and `node:fs` into the reader and into the browser program); a live socket to George (couples the
+  reader to the agent process — the log file already is the contract).
+
+## ADR-025 — Dashboard charts are hand-rolled inline SVG, no charting dependency
+
+- **Context:** ARCHITECTURE §8a.2 asks the Stats panel for vitals trends, a deaths timeline,
+  discovery-rate vs. ground truth, cumulative cost, and throughput per epoch — five small charts
+  in one panel of a four-panel grid. The obvious move is a charting library (Recharts, Chart.js,
+  visx); the dashboard is a self-contained package (ADR-018), so the dependency would be its own,
+  but it would still be the largest thing in the bundle by far. (Recorded as ADR-020 on the
+  dashboard branch; renumbered to ADR-025 on merge to keep numbers unique — ADR-020 is P1's pushed
+  cost table.)
+- **Decision:** Charts are **hand-rolled inline SVG React components** under
+  `client/src/charts/` — one mark per file (`Sparkline`, `LineChart`, `ColumnChart`, `BarRow`,
+  `EventTimeline`, `StatTile`) over pure `scale` / `hover` helpers and one shared tooltip. Colour is
+  a small validated palette (four categorical slots stepped per light/dark surface, a fixed
+  status pair) as CSS custom properties in `styles.css`, so charts theme with the app. Every
+  plotted chart carries the hover layer (crosshair / per-mark tooltip), a legend for ≥2 series,
+  and a table or visible values as the non-hover read. The Stats panel itself is split into one
+  section per metric (`client/src/stats/`), composed by `StatsPanel.tsx`.
+- **Rationale:** at this grain (≤ ~100 points, five forms) a library buys nothing the ~700 lines
+  of primitives do not, and costs a 100–300 kB dependency, its own theming layer to fight, and a
+  second opinion on marks. Inline SVG keeps the package lean, the marks exactly to spec (thin
+  lines, capped columns, surface rings, recessive hairline grid), and the dual-view `DualId`
+  renderable inside tooltips and tile labels — which a library's string-label API would not allow.
+- **Revisit when:** a chart needs zoom/brush, >1k points, or a form the primitives do not cover
+  (heatmap, scatter). Then add the library to the **dashboard's** `package.json`, never the root.
+- **Rejected:** Recharts / Chart.js / visx now — weight and theming friction for five small
+  charts; a canvas renderer — no DOM for the dual-view labels in tooltips; drawing charts in the
+  Viewport panel's iframe — wrong panel, and it couples stats to the viewer being up.
 
 ## ADR-024 — The episodic outcome log schema: one envelope, a discriminated `kind` union, append-only JSONL
 

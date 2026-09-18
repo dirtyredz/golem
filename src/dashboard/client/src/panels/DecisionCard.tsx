@@ -14,9 +14,11 @@ export function outcomeAfter(
   records: readonly LogRecord[],
   decision: DecisionRecord,
 ): SkillOutcome {
+  const skillId = decision.payload.skill?.id;
+  if (skillId === undefined) return undefined;
   for (const record of records) {
     if (record.seq <= decision.seq || record.kind !== "skill_run") continue;
-    if (record.payload.skillId !== decision.payload.skill.id) continue;
+    if (record.payload.skillId !== skillId) continue;
     return record.payload.reason === undefined
       ? { outcome: record.payload.outcome }
       : { outcome: record.payload.outcome, reason: record.payload.reason };
@@ -63,7 +65,13 @@ export function DecisionCard({
       ) : null}
       <footer className="card-footer">
         <span>
-          {p.skill.mode} <code>{p.skill.id}</code>
+          {p.skill ? (
+            <>
+              {p.skill.mode} <code>{p.skill.id}</code>
+            </>
+          ) : (
+            <span className="muted">no skill</span>
+          )}
         </span>
         {outcome ? (
           <span className={`chip chip-${outcome.outcome}`}>

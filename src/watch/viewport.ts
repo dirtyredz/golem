@@ -35,6 +35,18 @@ export interface ViewportOptions {
   readonly body: BodyAccess;
   readonly groundTruth: GroundTruthView;
   readonly port: number;
+  /**
+   * Camera mode. Default `false` = third-person (George's body is drawn as a follow-mesh); `true` =
+   * first-person, camera at George's eyes, tracking his look every move.
+   *
+   * LIMITATION (stock prismarine-viewer 1.33.0, `viewer/lib/index.js`): the third-person web client
+   * frames the bot only ONCE — on the first position update it sets the OrbitControls target on the
+   * bot and parks the camera ~20 blocks up/out — then only the follow-mesh tracks the bot; the
+   * camera itself does not auto-follow and there is no over-the-shoulder offset. First-person is the
+   * only stock mode whose camera stays on George and follows continuously. True over-the-shoulder
+   * third-person following would require serving a patched viewer client (a larger change than this
+   * module — see docs/BACKLOG.md).
+   */
   readonly firstPerson?: boolean;
   readonly viewDistance?: number;
   readonly log?: (line: string) => void;

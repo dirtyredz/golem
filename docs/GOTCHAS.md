@@ -206,8 +206,29 @@ Movements, goals } = pf;` — `mineflayer-pvp` exposes `.plugin`, `minecrafthawk
 - **`bot.entity.isInWater` / `isInLava` are untyped.** Mineflayer's physics plugin sets them; the
   `prismarine-entity` typings do not declare them. `src/mc/perception.ts` casts; do not "fix" the
   cast by importing internals.
+- **`damage_event.sourceTypeId` is a registry INDEX, not a name.** It indexes the
+  `minecraft:damage_type` registry the server sends in the configuration phase at login. Neither
+  minecraft-data 1.21.4 nor prismarine-registry stores that registry (prismarine-registry decodes
+  only chat/dimension/biome codecs), so the name must be captured from the raw `registry_data`
+  packet. `src/mc/damage-types.ts` binds it at **bot creation** (`session.ts`) — binding post-spawn
+  (e.g. in `EventBridge.attach`) misses the packet, which precedes the play login. The captured name
+  is the real key behind the opaque `cause_N`; the agent still only ever sees `cause_N` (clean-room
+  intact). An unresolved id falls back to `damage_type:<n>`. Entities/blocks/items already mint under
+  their registry NAME (`entity.name`, `block.name`, `item.name`), so only the damage cause needed
+  this; keep prefix-stripping (`minecraft:`) consistent if you name any other registry ref.
+- **The label table records NEW mints only.** Changing a real key (as the damage-cause naming does)
+  changes the opaque id it mints to, so it applies to causes seen AFTER the change; entries already
+  in a world's `labels.json` keep their old `damage_type:<n>` key. Start a fresh world to have every
+  cause read as a name.
 - **`prismarine-viewer` pins `three@0.128.0`** and pulls express + socket.io. It is an observer
   tool; keep it in `src/watch/` only so a viewer breakage never takes the agent down.
+- **The stock viewer camera does not follow in third-person.** prismarine-viewer 1.33.0's web client
+  (`viewer/lib/index.js`) frames the bot only ONCE with `firstPerson: false` — first position update
+  sets the OrbitControls target on the bot and parks the camera ~20 blocks up/out, then only the
+  follow-mesh tracks the bot; the camera stays put and there is no over-the-shoulder offset knob in
+  the `mineflayer()` entry. `firstPerson: true` (`VIEWER_FIRST_PERSON=1`) is the only stock mode whose
+  camera stays on George and follows continuously (at his eyes). True over-the-shoulder third-person
+  following needs a patched/custom viewer client (BACKLOG).
 - **The viewer is optional at runtime and must NEVER crash the bot.** `src/watch/viewport.ts`
   loads `prismarine-viewer` with a lazy `import()` in a try/catch and treats a missing module, a
   failed native build, or a busy port as "run headless, log a warning". **`prismarine-viewer`
@@ -239,3 +260,13 @@ Movements, goals } = pf;` — `mineflayer-pvp` exposes `.plugin`, `minecrafthawk
 - **Lint/format:** `oxlint` (typescript + oxc plugins) and Prettier run from `npm run lint` /
   `npm run format:check`; the global Stop hook runs the same tools every turn. `data/runtime/` is
   ignored by both — do not put code there.
+
+## Dashboard
+
+- **Never make the dashboard depend on SSE alone.** Reverse proxies buffer `text/event-stream` —
+  a Cloudflare quick tunnel delivers nothing on `GET /api/stream` while the plain-JSON `GET /api/log`
+  snapshot passes fine, so a client that only hydrates from SSE shows all-zero panels through the
+  tunnel. The client (`client/src/api/bootstrap.ts`) hydrates panels from the `/log` snapshot on
+  mount, treats SSE as a low-latency enhancement, and polls `/log` as a fallback if no SSE `record`
+  arrives within a grace window or SSE errors. Dedup is strict by `seq` in the store's
+  `mergeRecords`/`appendRecord`, so SSE and the poll can never double-count.

@@ -1,11 +1,12 @@
 /**
  * The dashboard's CONTRACT MIRROR of the episodic outcome log (ARCHITECTURE §8b).
  *
- * The dashboard invents no record format: every record here is what the owning agent module is
- * specified to emit into `src/memory/`'s append-only log (see the "Dashboard emissions" block in
- * docs/BACKLOG.md). Until those emissions land this module is the shape the panels are built
- * against, fed by `src/dashboard/sample/`. When `src/memory/` fixes the real schema, this file
- * must be reconciled with it — never the other way round (the dashboard is a reader).
+ * RECONCILED to the real log: the payloads for every kind the real log defines are imported from
+ * `src/memory/outcome-log.ts` (via `./payloads.js`), so a record parsed off George's on-disk
+ * `outcome-log.jsonl` is exactly a `LogRecord` here — no parallel format. This generic envelope
+ * wrapper adds only the reader-side convenience of a per-kind `LogEnvelope<K, P>` (the `seq` is also
+ * the SSE event id). `revert` and `throughput` remain dashboard-forward (the real log does not emit
+ * them yet, P3/P4 — see `./payloads.js`); they simply never appear in real data.
  *
  * All payloads carry OPAQUE IDs only. Real names enter the dashboard solely through the
  * ground-truth join (`src/dashboard/groundtruth/`).

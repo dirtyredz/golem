@@ -18,8 +18,8 @@ function probeSnapshot(
     readonly category: string;
     readonly discovered: number;
     readonly total: number;
-    readonly firstDiscoveryTick: number | null;
-    readonly deathsToDiscover: number | null;
+    readonly firstTick: number;
+    readonly deathsToDiscover: number;
   }[],
 ): Draft[] {
   return rows.map((payload) => ({ ...at(tick), kind: "discovery", payload }));
@@ -31,6 +31,7 @@ const records: Draft[] = [
     kind: "decision",
     payload: {
       trigger: "periodic",
+      hard: false,
       model: "claude-haiku",
       goal: "gather item_12 from the tall block_88 nearby",
       rationale:
@@ -56,6 +57,7 @@ const records: Draft[] = [
     kind: "decision",
     payload: {
       trigger: "goal_reached",
+      hard: false,
       model: "claude-haiku",
       goal: "combine item_12 into item_77, then into block_305",
       rationale:
@@ -82,6 +84,7 @@ const records: Draft[] = [
     kind: "decision",
     payload: {
       trigger: "goal_failed",
+      hard: false,
       model: "claude-haiku",
       goal: "repair craft_surface: place block_305 before combining on it",
       rationale:
@@ -107,29 +110,29 @@ const records: Draft[] = [
       category: "hazards",
       discovered: 0,
       total: 9,
-      firstDiscoveryTick: null,
-      deathsToDiscover: null,
+      firstTick: 0,
+      deathsToDiscover: 0,
     },
     {
       category: "patterns",
       discovered: 2,
       total: 40,
-      firstDiscoveryTick: 500,
-      deathsToDiscover: null,
+      firstTick: 500,
+      deathsToDiscover: 0,
     },
     {
       category: "creatures",
       discovered: 0,
       total: 12,
-      firstDiscoveryTick: null,
-      deathsToDiscover: null,
+      firstTick: 0,
+      deathsToDiscover: 0,
     },
     {
       category: "materials",
       discovered: 2,
       total: 30,
-      firstDiscoveryTick: 125,
-      deathsToDiscover: null,
+      firstTick: 125,
+      deathsToDiscover: 0,
     },
   ]),
   {
@@ -137,6 +140,7 @@ const records: Draft[] = [
     kind: "decision",
     payload: {
       trigger: "periodic",
+      hard: false,
       model: "claude-haiku",
       goal: "gather more item_12; keep a stock for patterns",
       rationale:
@@ -162,6 +166,7 @@ const records: Draft[] = [
     kind: "decision",
     payload: {
       trigger: "goal_reached",
+      hard: false,
       model: "claude-haiku",
       goal: "walk toward the dark side of the hill and look for blocks I have not seen",
       rationale:
@@ -200,8 +205,6 @@ const records: Draft[] = [
     ...at(1400),
     kind: "died",
     payload: {
-      kind: "died",
-      tick: 1400,
       position: { x: 12, y: 64, z: -8 },
       cause: "cause_5",
       source: { kind: "entity", handle: "e3", type: "entity_7" },
@@ -215,13 +218,14 @@ const records: Draft[] = [
   {
     ...at(1460),
     kind: "respawned",
-    payload: { kind: "respawned", tick: 1460, position: { x: 0, y: 65, z: 0 } },
+    payload: { position: { x: 0, y: 65, z: 0 } },
   },
   {
     ...at(1470),
     kind: "decision",
     payload: {
       trigger: "novel",
+      hard: true,
       model: "claude-haiku",
       goal: "keep distance from entity_7; return to the block_305 site",
       rationale:
@@ -242,27 +246,27 @@ const records: Draft[] = [
     },
   },
   ...probeSnapshot(1500, [
-    { category: "hazards", discovered: 1, total: 9, firstDiscoveryTick: 1475, deathsToDiscover: 1 },
+    { category: "hazards", discovered: 1, total: 9, firstTick: 1475, deathsToDiscover: 1 },
     {
       category: "patterns",
       discovered: 2,
       total: 40,
-      firstDiscoveryTick: 500,
-      deathsToDiscover: null,
+      firstTick: 500,
+      deathsToDiscover: 0,
     },
     {
       category: "creatures",
       discovered: 1,
       total: 12,
-      firstDiscoveryTick: 1470,
+      firstTick: 1470,
       deathsToDiscover: 1,
     },
     {
       category: "materials",
       discovered: 2,
       total: 30,
-      firstDiscoveryTick: 125,
-      deathsToDiscover: null,
+      firstTick: 125,
+      deathsToDiscover: 0,
     },
   ]),
   {
@@ -270,6 +274,7 @@ const records: Draft[] = [
     kind: "decision",
     payload: {
       trigger: "periodic",
+      hard: false,
       model: "claude-haiku",
       goal: "go back to block_305 by the bright side, away from where entity_7 was",
       rationale:
@@ -295,6 +300,7 @@ const records: Draft[] = [
     kind: "decision",
     payload: {
       trigger: "goal_reached",
+      hard: false,
       model: "claude-haiku",
       goal: "dig straight down through block_19 to find blocks I have not seen",
       rationale:
@@ -320,8 +326,6 @@ const records: Draft[] = [
     ...at(2200),
     kind: "died",
     payload: {
-      kind: "died",
-      tick: 2200,
       position: { x: 40, y: 12, z: 31 },
       cause: "cause_2",
       source: { kind: "block", pos: { x: 40, y: 11, z: 31 }, type: "block_142" },
@@ -335,7 +339,7 @@ const records: Draft[] = [
   {
     ...at(2260),
     kind: "respawned",
-    payload: { kind: "respawned", tick: 2260, position: { x: 0, y: 65, z: 0 } },
+    payload: { position: { x: 0, y: 65, z: 0 } },
   },
   {
     ...at(2270),
@@ -360,27 +364,27 @@ const records: Draft[] = [
     },
   },
   ...probeSnapshot(2300, [
-    { category: "hazards", discovered: 2, total: 9, firstDiscoveryTick: 1475, deathsToDiscover: 2 },
+    { category: "hazards", discovered: 2, total: 9, firstTick: 1475, deathsToDiscover: 2 },
     {
       category: "patterns",
       discovered: 3,
       total: 40,
-      firstDiscoveryTick: 500,
-      deathsToDiscover: null,
+      firstTick: 500,
+      deathsToDiscover: 0,
     },
     {
       category: "creatures",
       discovered: 1,
       total: 12,
-      firstDiscoveryTick: 1470,
+      firstTick: 1470,
       deathsToDiscover: 1,
     },
     {
       category: "materials",
       discovered: 3,
       total: 30,
-      firstDiscoveryTick: 125,
-      deathsToDiscover: null,
+      firstTick: 125,
+      deathsToDiscover: 0,
     },
   ]),
   {
@@ -402,6 +406,7 @@ const records: Draft[] = [
     kind: "decision",
     payload: {
       trigger: "periodic",
+      hard: false,
       model: "claude-haiku",
       goal: "rebuild stock: item_12 first, then item_31 from block_19 with item_204",
       rationale:
@@ -427,6 +432,7 @@ const records: Draft[] = [
     kind: "decision",
     payload: {
       trigger: "goal_reached",
+      hard: false,
       model: "claude-haiku",
       goal: "combine item_31 on block_305 into a harder breaking tool",
       rationale:
@@ -453,6 +459,7 @@ const records: Draft[] = [
     kind: "decision",
     payload: {
       trigger: "goal_failed",
+      hard: false,
       model: "claude-haiku",
       goal: "repair craft_tool: the pattern needs item_77 for the handle, not only item_31",
       rationale:
@@ -488,27 +495,27 @@ const records: Draft[] = [
     },
   },
   ...probeSnapshot(3620, [
-    { category: "hazards", discovered: 2, total: 9, firstDiscoveryTick: 1475, deathsToDiscover: 2 },
+    { category: "hazards", discovered: 2, total: 9, firstTick: 1475, deathsToDiscover: 2 },
     {
       category: "patterns",
       discovered: 5,
       total: 40,
-      firstDiscoveryTick: 500,
-      deathsToDiscover: null,
+      firstTick: 500,
+      deathsToDiscover: 0,
     },
     {
       category: "creatures",
       discovered: 1,
       total: 12,
-      firstDiscoveryTick: 1470,
+      firstTick: 1470,
       deathsToDiscover: 1,
     },
     {
       category: "materials",
       discovered: 5,
       total: 30,
-      firstDiscoveryTick: 125,
-      deathsToDiscover: null,
+      firstTick: 125,
+      deathsToDiscover: 0,
     },
   ]),
   {
@@ -516,6 +523,7 @@ const records: Draft[] = [
     kind: "decision",
     payload: {
       trigger: "periodic",
+      hard: false,
       model: "claude-haiku",
       goal: "break block_19 with item_204 to gather item_31",
       rationale:
@@ -551,6 +559,7 @@ export const SAMPLE_LIVE_SCRIPT: readonly Omit<LogRecord, "seq" | "tick" | "wall
     kind: "decision",
     payload: {
       trigger: "goal_reached",
+      hard: false,
       model: "claude-haiku",
       goal: "find item_9; stat_11 is dropping",
       rationale:

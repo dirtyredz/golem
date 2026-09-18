@@ -24,7 +24,7 @@ export function DiscoverySection() {
 
   const discovered = summary.discovery.reduce((n, d) => n + d.discovered, 0);
   const total = summary.discovery.reduce((n, d) => n + d.total, 0);
-  const deathsSpent = summary.discovery.reduce((n, d) => n + (d.deathsToDiscover ?? 0), 0);
+  const deathsSpent = summary.discovery.reduce((n, d) => n + d.deathsToDiscover, 0);
   const slotOf = new Map(history.map((h) => [h.category, h.slot]));
   const series: LineSeries[] = history.map((h) => ({
     name: h.category,
@@ -55,7 +55,7 @@ export function DiscoverySection() {
               value={d.discovered}
               max={d.total}
               color={seriesColor(slotOf.get(d.category) ?? -1)}
-              text={`${d.discovered} / ${d.total}${d.deathsToDiscover !== null ? ` · ${d.deathsToDiscover} deaths` : ""}`}
+              text={`${d.discovered} / ${d.total}${d.deathsToDiscover > 0 ? ` · ${d.deathsToDiscover} deaths` : ""}`}
             />
           ))}
           <LineChart

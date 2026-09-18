@@ -427,6 +427,7 @@ button.chip:focus-visible,
   border-radius: var(--radius-sm);
 }
 .chip-decision,
+.chip-bootstrap,
 .chip-periodic,
 .chip-novel {
   color: var(--accent);

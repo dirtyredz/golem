@@ -31,6 +31,8 @@ export interface DashboardState {
   setConfig(config: DashboardClientConfig): void;
   setLegend(entries: readonly { readonly id: OpaqueId; readonly real: string }[]): void;
   appendRecord(record: LogRecord): void;
+  /** Merge many records (snapshot hydrate or poll fallback), deduplicated by `seq`. */
+  mergeRecords(records: readonly LogRecord[]): void;
   setSample(sample: StatSample): void;
   setConnection(state: ConnectionState): void;
 }
@@ -53,6 +55,19 @@ export const useDashboardStore = create<DashboardState>((set) => ({
         return { records: [...state.records, record].sort((a, b) => a.seq - b.seq) };
       }
       return { records: [...state.records, record] };
+    }),
+  mergeRecords: (incoming) =>
+    set((state) => {
+      if (incoming.length === 0) return state;
+      const seen = new Set(state.records.map((r) => r.seq));
+      const additions: LogRecord[] = [];
+      for (const record of incoming) {
+        if (seen.has(record.seq)) continue;
+        seen.add(record.seq); // guard against duplicate seqs within `incoming` too
+        additions.push(record);
+      }
+      if (additions.length === 0) return state;
+      return { records: [...state.records, ...additions].sort((a, b) => a.seq - b.seq) };
     }),
   setSample: (sample) =>
     set((state) => {

@@ -90,6 +90,9 @@ async function main(): Promise<void> {
     body: bundle.body,
     groundTruth: bundle.groundTruth,
     port: Number(process.env["VIEWER_PORT"] ?? 3007),
+    // Default third-person (George's body in view). Set VIEWER_FIRST_PERSON=1 for the only stock
+    // mode whose camera stays on George and follows him — see ViewportOptions.firstPerson.
+    firstPerson: process.env["VIEWER_FIRST_PERSON"] === "1",
     log: tagged("[watch]"),
   });
   shutdown.register("viewport", () => viewport.close());

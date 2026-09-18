@@ -22,13 +22,17 @@ function deltaFor(trend: VitalTrend): TileDelta | undefined {
 export function VitalsSection() {
   const sample = useDashboardStore((s) => s.sample);
   const trends = useVitalsHistory();
+  // The file-reader lane carries cumulative cost but no live vitals/inventory (those need George to
+  // emit `stat_sample`s — a documented [P7] gap, docs/BACKLOG.md). Treat a sample with no stats as
+  // "no live vitals yet" rather than an empty grid.
+  const hasVitals = trends.length > 0;
 
   return (
     <StatSection
       title="Vitals"
-      note={sample ? `${trends[0]?.values.length ?? 0} samples · vs 1 min ago` : undefined}
+      note={hasVitals ? `${trends[0]?.values.length ?? 0} samples · vs 1 min ago` : undefined}
     >
-      {sample ? (
+      {hasVitals ? (
         <div className="tiles">
           {trends.map((trend) => (
             <StatTile
@@ -51,7 +55,7 @@ export function VitalsSection() {
         <p className="muted">Waiting for the live lane…</p>
       )}
 
-      {sample && sample.resources.length > 0 ? (
+      {hasVitals && sample && sample.resources.length > 0 ? (
         <ul className="inline-list carried">
           {sample.resources.map((r) => (
             <li key={r.item}>
@@ -59,7 +63,7 @@ export function VitalsSection() {
             </li>
           ))}
         </ul>
-      ) : sample ? (
+      ) : hasVitals ? (
         <p className="muted">Nothing carried.</p>
       ) : null}
     </StatSection>

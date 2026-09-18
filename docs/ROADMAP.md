@@ -11,9 +11,9 @@ piece fired live against the 1.21.4 server (flee on `damaged`, lava → `harmful
 impassable, zombie → `threat` → engage/avoid, hawkeye shot landed). The "survive a night on
 reflexes alone" acceptance run is pending. **P2 built** — skill library, planner, retrieval, and the
 episodic outcome log; the P0 walk is retired in favour of the event-driven loop. Checks are green and
-a bounded live run confirmed event-driven firing with the clean tool set, but the org's API key isn't
-workspace-scoped yet, so real per-call token/cost numbers are still pending. The dashboard (P7) has a
-first cut on stub data.
+bounded live runs confirmed event-driven firing with the clean tool set; with a workspace-scoped key
+set (`ANTHROPIC_WORKSPACE_ID`), real Haiku calls now bill real tokens and per-call token/cost land in
+the log. The dashboard (P7) is built and wired to that real on-disk data (ADR-026).
 
 ## P0 — Body, adapter skeleton, watch
 
@@ -104,8 +104,14 @@ state, and probe output, with the dual opaque-vs-ground-truth view — once thos
 - **Prerequisite:** the emissions listed in `docs/BACKLOG.md` (planner token/cost accounting,
   machine-readable discovery + throughput, and the outcome-log record schemas) must exist first.
 - **Framework:** decided (ADR-018) — React + Vite + zustand over a thin read-only express reader.
-  The first cut is built and renders all four panels from stub data; it fills with real data as
-  the emissions above land (follow-ups in `docs/BACKLOG.md`).
+- **Status: built and wired to real data (ADR-026).** The reader tails George's on-disk
+  `data/runtime/<world>/outcome-log.jsonl` and reads the persisted label table's reverse view; the
+  Decisions and Logs panels show real `decision` / `skill_run` records, Stats shows real cumulative
+  cost, and the dual view resolves real opaque ids to real names. Verified live against a short
+  George run (see `docs/BACKLOG.md` known issues). Panels for still-unbuilt emitters render clean
+  empty states: **live vitals** (needs George to emit `stat_sample`s), **reverts** (P3,
+  `src/learning/`), and **discovery / throughput** (P5/P4, `src/probe/` + `src/optimizer/`).
 - **Done when:** a human can open one page and, at a glance, watch the bot, read its last N decisions
   with the "why", see its vitals / cost / discovery-rate over time, and read each panel with both the
-  opaque IDs and the real names shown side by side.
+  opaque IDs and the real names shown side by side. **Met for decisions/skill-runs/cost + the dual
+  view; the remaining series fill in as the emitters above land.**

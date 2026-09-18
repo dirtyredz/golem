@@ -25,6 +25,7 @@ import type { AdapterEvent, DamageSource, EventListener, Unsubscribe } from "../
 import type { LocalVolume } from "../adapter/geometry.js";
 import type { CauseId, StatId, StatReading } from "../adapter/ids.js";
 import type { LabelMinter } from "../adapter/labels.js";
+import { damageTypeName } from "./damage-types.js";
 import type { EntityHandles } from "./handles.js";
 import { OBSERVATION_LIMITS, isInsideVolume } from "./observe.js";
 import {
@@ -177,8 +178,12 @@ export class EventBridge {
   }
 
   private recordDamage(bot: Bot, packet: DamagePacket): void {
-    // The damage-type registry id is stable for the pinned version; minted, it is an opaque cause.
-    const cause = this.labels().mint("cause", `damage_type:${packet.sourceTypeId}`);
+    // The real key behind the opaque cause is the damage type's readable NAME (lava/fall/mob_attack),
+    // resolved from the registry the server sent at login, so the privileged reverse view reads
+    // plainly. The AGENT still only ever sees `cause_N`. An unresolved id (modded type, or a capture
+    // that missed) falls back to the numeric form.
+    const name = damageTypeName(bot, packet.sourceTypeId);
+    const cause = this.labels().mint("cause", name ?? `damage_type:${packet.sourceTypeId}`);
     // Protocol: `sourceCauseId` is the entity id PLUS ONE, 0 = no entity (an off-by-one that P0
     // got wrong, which mis-attributed hits to unrelated entities — docs/GOTCHAS.md).
     const causeEntityId = packet.sourceCauseId - 1;

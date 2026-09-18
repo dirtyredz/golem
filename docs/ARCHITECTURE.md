@@ -339,6 +339,13 @@ depends on it. It reads `src/memory/` (the episodic outcome log, lessons, tags),
 `src/watch/` viewport, and — as a privileged consumer per ADR-016 fork 4 — holds the
 `GroundTruthView` so a human sees both what the agent knows and what things really are.
 
+**Built and wired to real data (ADR-018/026).** The reader is a self-contained package that tails
+George's on-disk `data/runtime/<worldId>/outcome-log.jsonl` (the real `decision`/`skill_run`/
+`lesson`/`died`/`respawned` stream) and reads the persisted label table's reverse view for the dual
+view; the world directory is auto-discovered or pinned with `DASHBOARD_WORLD_ID`. It stays a file
+reader — no IPC into the live agent — so the log file is the whole contract. `src/learning/` and
+`src/probe/` outputs are not tailed yet because those emitters are unbuilt; those panels render empty.
+
 ### 8a. Four panels
 
 1. **Viewport** — the live `src/watch/` prismarine-viewer feed, embedded (§7). The dashboard does not
@@ -367,26 +374,28 @@ envelope and a `kind` discriminator:
 
 The record kinds the panels consume, and where each already comes from:
 
-| Record (`kind`)    | Emitted by       | Feeds panel      | Payload (opaque IDs only)                                                                                                                                            |
-| ------------------ | ---------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `decision`         | `src/planner/`   | Decisions, Stats | trigger (goal-reached/failed/novel/periodic), model, goal chosen, **rationale** (the "why"), skill selected or authored, `tokens` {input, output, cached}, `costUsd` |
-| `skill_run`        | `src/skills/`    | Decisions, Logs  | skill id, args, outcome (done/failed/cancelled), `FailureReason`, retries, `durationMs`                                                                              |
-| `revert`           | `src/learning/`  | Decisions, Logs  | subject (skill id / param-set), from→to version, trigger (deaths/hr, no-progress-since-N, death-spiral), fitness before/after                                        |
-| `lesson`           | `src/memory/`    | Logs             | lesson id, distilled text (opaque), source event window, confidence, supersedes                                                                                      |
-| `died`/`respawned` | adapter events   | Stats, Logs      | as `AdapterEvent` (`cause`, `source`, `statsAtDeath`)                                                                                                                |
-| `discovery`        | `src/probe/`     | Stats            | category, discovered/total, first-discovery tick, deaths-to-discover (structured, not the prose report)                                                              |
-| `throughput`       | `src/optimizer/` | Stats            | epoch, progress-per-effort = (progress × novelty) ÷ (time × effort), plus its terms (ADR-015)                                                                        |
+| Record (`kind`)    | Emitted by       | Feeds panel      | Payload (opaque IDs only)                                                                                                                                                                                             |
+| ------------------ | ---------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `decision`         | `src/planner/`   | Decisions, Stats | trigger (bootstrap/goal-reached/failed/novel/periodic), `hard` (hard-model routing), model, goal chosen, **rationale** (the "why"), skill selected or authored (or null), `tokens` {input, output, cached}, `costUsd` |
+| `skill_run`        | `src/skills/`    | Decisions, Logs  | skill id, args, outcome (done/failed/cancelled), `FailureReason`, retries, `durationMs`                                                                                                                               |
+| `revert`           | `src/learning/`  | Decisions, Logs  | subject (skill id / param-set), from→to version, trigger (deaths/hr, no-progress-since-N, death-spiral), fitness before/after                                                                                         |
+| `lesson`           | `src/memory/`    | Logs             | lesson id, distilled text (opaque), source event window, confidence, supersedes                                                                                                                                       |
+| `died`/`respawned` | adapter events   | Stats, Logs      | as `AdapterEvent` (`cause`, `source`, `statsAtDeath`)                                                                                                                                                                 |
+| `discovery`        | `src/probe/`     | Stats            | category, discovered/total, first-discovery tick, deaths-to-discover (structured, not the prose report)                                                                                                               |
+| `throughput`       | `src/optimizer/` | Stats            | epoch, progress-per-effort = (progress × novelty) ÷ (time × effort), plus its terms (ADR-015)                                                                                                                         |
 
 Two things do **not** come from the historical log and ride a small **live lane** instead (for the
 "watch right now" case): a periodic `stat_sample` (current vitals + resource counts + cumulative
-`costUsd`, sampled at a fixed cadence off the live adapter snapshot and the planner's running cost
-counter) and the viewport feed itself. The live lane is a convenience over the same data the log
-records; nothing is stored only in it.
+`costUsd`) and the viewport feed itself. Because the dashboard is a separate process reading files,
+its real `stat_sample` source derives the cumulative-`costUsd` half from `decision` records; the
+live vitals/inventory half is not in the log and awaits a George-side `stat_sample` emission
+(`docs/BACKLOG.md`), so the Vitals panel renders a clean "waiting" state until then.
 
-Several of these emissions are **not yet specified** by the modules that must produce them (notably
-per-call token/cost accounting in the planner, and machine-readable — not prose — discovery and
-throughput output). They are recorded in `docs/BACKLOG.md` against the owning module; the dashboard
-is the consumer that fixes their shape.
+The record schema is now **specified and reconciled**: `src/memory/outcome-log-types.ts` fixes the
+envelope + `kind` union (ADR-024), and the dashboard's `model/` re-exports those exact types rather
+than mirroring them (ADR-026), so consumer and emitter cannot drift. `revert` (P3, `src/learning/`)
+and `throughput` (P4, `src/optimizer/`) are the only kinds the log does not emit yet; the dashboard
+carries them forward as its own shape and simply shows no such rows until those modules land.
 
 ### 8c. Dual opaque vs. ground-truth view
 

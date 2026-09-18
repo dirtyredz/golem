@@ -18,6 +18,7 @@ import pvpPlugin from "mineflayer-pvp";
 import hawkeyePlugin from "minecrafthawkeye";
 
 import type { McConfig } from "./config.js";
+import { captureDamageTypes } from "./damage-types.js";
 import { readWorldIdentity, type WorldIdentity } from "./world-id.js";
 
 const { pathfinder } = pathfinderPlugin;
@@ -144,6 +145,11 @@ export class BotSession extends EventEmitter<SessionEvents> {
     }
     this.current = bot;
     this.alive = false;
+
+    // Bind now, at creation: the damage-type registry arrives during the configuration phase, before
+    // the play login and long before spawn, so a post-spawn consumer (EventBridge) would miss it.
+    // This only records login-time data for the privileged reverse view; no name reaches the agent.
+    captureDamageTypes(bot);
 
     bot._client.once("login", (packet: unknown) => {
       this.world = readWorldIdentity(packet);

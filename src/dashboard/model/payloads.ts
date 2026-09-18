@@ -2,54 +2,55 @@
  * Per-kind payload bodies for the outcome-log records (ARCHITECTURE §8b table). Each payload is
  * owned by the module named in its doc comment; the dashboard only reads them.
  *
- * Shaping choices the docs left open are marked ASSUMPTION and listed in docs/BACKLOG.md under
- * "Dashboard emissions" for the owning module to confirm or overrule.
+ * RECONCILED to the real log (STRUCTURE.md: the mirror is reconciled to the real types when they
+ * land, never the reverse). The kinds the real log already defines — `decision`, `skill_run`,
+ * `lesson`, `discovery`, `died`, `respawned` — are IMPORTED from `src/memory/outcome-log-types.ts`
+ * (the pure-types contract) and re-exported here, so the dashboard consumes exactly what the agent
+ * emits and the two cannot drift.
+ * Only `revert` (P3, `src/learning/`) and `throughput` (P4, `src/optimizer/`) are still local: the
+ * real log does not define those kinds yet, so the dashboard carries them ahead as its own forward
+ * shape until the owning module lands them (docs/BACKLOG.md "Dashboard emissions"). `ResourceCount`
+ * is the dashboard live lane's own type (`live.ts`), not an outcome-log payload.
+ *
+ * All payloads carry OPAQUE IDs only. Real names enter the dashboard solely through the
+ * ground-truth join (`src/dashboard/groundtruth/`).
  */
 
-import type { AdapterEvent, FailureReason, ItemTypeId } from "../../adapter/index.js";
+import type { ItemTypeId } from "../../adapter/index.js";
 
-/** Why the planner was called. */
-export type DecisionTrigger = "goal_reached" | "goal_failed" | "novel" | "periodic";
+// The real, agent-emitted payload types — the source of truth (the pure-types contract, which
+// carries no node runtime deps so the browser bundle can import it). Re-exported unchanged.
+export type {
+  DecisionPayload,
+  DecisionTrigger,
+  DiedPayload,
+  DiscoveryPayload,
+  LessonPayload,
+  RespawnedPayload,
+  SkillChoice,
+  SkillRunPayload,
+} from "../../memory/outcome-log-types.js";
+
+import type { DecisionTrigger, SkillRunPayload } from "../../memory/outcome-log-types.js";
 
 /** The triggers in display order — the Decisions panel's trigger filter iterates this. */
 export const DECISION_TRIGGERS: readonly DecisionTrigger[] = [
+  "bootstrap",
   "goal_reached",
   "goal_failed",
   "novel",
   "periodic",
 ];
 
-/** Emitted by `src/planner/`, one per LLM call. Feeds Decisions + Stats (cost burn). */
-export interface DecisionPayload {
-  readonly trigger: DecisionTrigger;
-  readonly model: string;
-  /** The goal chosen, in the agent's own (opaque) words. */
-  readonly goal: string;
-  /** The "why" — the planner's rationale, opaque ids and learned labels only. */
-  readonly rationale: string;
-  /** ASSUMPTION: selected-vs-authored is a mode flag on one field, not two optional fields. */
-  readonly skill: { readonly mode: "selected" | "authored"; readonly id: string };
-  readonly tokens: { readonly input: number; readonly output: number; readonly cached: number };
-  readonly costUsd: number;
-}
-
-export type SkillOutcome = "done" | "failed" | "cancelled";
-
-/** Emitted by `src/skills/` executor per run. Feeds Decisions + Logs. */
-export interface SkillRunPayload {
-  readonly skillId: string;
-  /** ASSUMPTION: args are the JSON the skill was invoked with, verbatim. */
-  readonly args: Readonly<Record<string, unknown>>;
-  readonly outcome: SkillOutcome;
-  /** Present when `outcome` is `failed`. */
-  readonly reason?: FailureReason;
-  readonly retries: number;
-  readonly durationMs: number;
-}
+/** The skill-run outcomes, for reference by the client. */
+export type SkillOutcome = SkillRunPayload["outcome"];
 
 export type RevertTrigger = "deaths_per_hour" | "no_progress_since" | "death_spiral";
 
-/** Emitted by `src/learning/` when the ratchet rolls back. Feeds Decisions + Logs. */
+/**
+ * DASHBOARD-FORWARD: `src/learning/` will emit this when the ratchet rolls back (P3); the real
+ * outcome log does not define a `revert` kind yet. Feeds Decisions + Logs.
+ */
 export interface RevertPayload {
   readonly subject:
     | { readonly kind: "skill"; readonly id: string }
@@ -62,35 +63,10 @@ export interface RevertPayload {
   readonly fitnessAfter: number;
 }
 
-/** Emitted by `src/memory/` reflection. Feeds Logs. */
-export interface LessonPayload {
-  readonly lessonId: string;
-  /** Distilled text in the agent's opaque vocabulary. */
-  readonly text: string;
-  /** ASSUMPTION: the source window is a closed `seq` range in this same log. */
-  readonly sourceWindow: { readonly fromSeq: number; readonly toSeq: number };
-  /** 0..1 */
-  readonly confidence: number;
-  readonly supersedes?: string;
-}
-
-/** The adapter's own `died` / `respawned` events, mirrored into the log unchanged. */
-export type DiedPayload = Extract<AdapterEvent, { readonly kind: "died" }>;
-export type RespawnedPayload = Extract<AdapterEvent, { readonly kind: "respawned" }>;
-
-/** Emitted by `src/probe/` (structured, not the prose report). Feeds Stats. */
-export interface DiscoveryPayload {
-  /** ASSUMPTION: a free-form category name owned by the probe (e.g. "hazards", "recipes"). */
-  readonly category: string;
-  readonly discovered: number;
-  readonly total: number;
-  /** `null` until the first discovery in this category. */
-  readonly firstDiscoveryTick: number | null;
-  /** `null` when the category has not required a death to discover anything. */
-  readonly deathsToDiscover: number | null;
-}
-
-/** Emitted by `src/optimizer/` per epoch — ADR-015's utility made visible. Feeds Stats. */
+/**
+ * DASHBOARD-FORWARD: `src/optimizer/` will emit this per epoch — ADR-015's utility made visible
+ * (P4); the real outcome log does not define a `throughput` kind yet. Feeds Stats.
+ */
 export interface ThroughputPayload {
   readonly epoch: number;
   /** (progress × novelty) ÷ (time × effort). */
@@ -108,7 +84,7 @@ export interface ThroughputPayload {
   };
 }
 
-/** A resource count as it appears in a live sample. */
+/** A resource count as it appears in a live sample (dashboard live lane, `live.ts`). */
 export interface ResourceCount {
   readonly item: ItemTypeId;
   readonly count: number;

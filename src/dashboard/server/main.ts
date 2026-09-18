@@ -1,28 +1,43 @@
 /**
- * Entrypoint: `npm run dashboard`. Wires the sample sources and the stub ground-truth view into
- * the read-only app and listens. Swapping the sample sources for a real `data/runtime/` tail and
- * the stub view for the persisted label table happens here and only here (docs/BACKLOG.md).
+ * Entrypoint: `npm run dashboard`. Wires the REAL sources — a tail of George's on-disk outcome log
+ * and the persisted label table's reverse view under `<dataDir>/<worldId>/` — into the read-only
+ * app and listens. This is the swap point the first cut left for the emissions to land
+ * (docs/BACKLOG.md "Wire real sources"); the stub `src/dashboard/sample/` is no longer used here.
  *
  * Runs standalone — the agent never imports this.
  */
 
-import { createStubGroundTruth } from "../groundtruth/stub-groundtruth.js";
-import { SAMPLE_LABELS, SAMPLE_WORLD_ID } from "../sample/labels.js";
-import { createSampleSources } from "../sample/sources.js";
+import { loadGroundTruthView } from "../groundtruth/real-groundtruth.js";
 import { createDashboardApp } from "./app.js";
 import { loadServerConfig } from "./config.js";
+import { createRealSources, resolveWorldId } from "./real-sources.js";
 
 const config = loadServerConfig();
-const sources = createSampleSources({
-  recordIntervalMs: config.sampleRecordIntervalMs,
-  sampleIntervalMs: config.sampleStatIntervalMs,
+
+const worldId =
+  (await resolveWorldId(config.dataDir, config.worldId)) ?? config.worldId ?? "unknown";
+if (worldId === "unknown") {
+  console.warn(
+    `golem dashboard: no world data found under ${config.dataDir} — serving an empty dashboard ` +
+      `(start George to produce data, then restart the dashboard, or set DASHBOARD_WORLD_ID).`,
+  );
+}
+
+const sources = createRealSources({
+  dataDir: config.dataDir,
+  worldId,
+  log: (line) => console.log(`golem dashboard: ${line}`),
 });
-const groundTruth = createStubGroundTruth(SAMPLE_WORLD_ID, SAMPLE_LABELS);
+const groundTruth = await loadGroundTruthView(config.dataDir, worldId, (line) =>
+  console.log(`golem dashboard: ${line}`),
+);
 
 const app = createDashboardApp({ config, sources, groundTruth });
 const server = app.listen(config.port, config.host, () => {
+  const records = sources.log.snapshot().length;
   console.log(
-    `golem dashboard: listening on http://${config.host}:${config.port} (api ${config.apiBase}, sample data)`,
+    `golem dashboard: listening on http://${config.host}:${config.port} (api ${config.apiBase}) ` +
+      `— world ${worldId}, ${records} record${records === 1 ? "" : "s"} on disk`,
   );
 });
 
