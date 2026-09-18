@@ -35,15 +35,18 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 
 ## Dashboard (`src/dashboard/`)
 
-| Capability                                                                                    | Status   | Phase |
-| --------------------------------------------------------------------------------------------- | -------- | ----- |
-| Read-only observability web surface framing the four panels                                   | proposed | P7    |
-| Viewport panel — embeds the `src/watch/` prismarine-viewer feed                               | proposed | P7    |
-| Stats panel — vitals, resources, deaths/respawns, discovery-rate, token/cost burn, throughput | proposed | P7    |
-| Decisions panel — goal + why, skill invoked/authored, reverts fired                           | proposed | P7    |
-| Logs panel — episodic event log, skill runs, distilled lessons                                | proposed | P7    |
-| Dual opaque vs. ground-truth view (privileged un-relabel, ADR-016 fork 4)                     | proposed | P7    |
-| Reader of the episodic outcome log / ratchet / probe output (no parallel format)              | proposed | P7    |
+| Capability                                                                                                      | Status                        | Phase |
+| --------------------------------------------------------------------------------------------------------------- | ----------------------------- | ----- |
+| Read-only observability web surface framing the four panels                                                     | scaffold (stub data, ADR-018) | P7    |
+| Self-contained package — own `package.json`/toolchain, root carries no dashboard deps                           | scaffold (ADR-018)            | P7    |
+| Read-only express reader — JSON snapshot (`/api/{config,log,groundtruth}`) + SSE (`/api/stream`), GET/HEAD only | scaffold (stub data)          | P7    |
+| React 19 + Vite + zustand SPA client                                                                            | scaffold (stub data)          | P7    |
+| Viewport panel — embeds the `src/watch/` prismarine-viewer feed                                                 | scaffold (embed at `:3007`)   | P7    |
+| Stats panel — vitals, resources, deaths/respawns, discovery-rate, token/cost burn, throughput                   | scaffold (stub data)          | P7    |
+| Decisions panel — goal + why, skill invoked/authored, reverts fired                                             | scaffold (stub data)          | P7    |
+| Logs panel — episodic event log, skill runs, distilled lessons                                                  | scaffold (stub data)          | P7    |
+| Dual opaque vs. ground-truth view (privileged un-relabel, ADR-016 fork 4)                                       | scaffold (stub view)          | P7    |
+| Reader of the episodic outcome log / ratchet / probe output (no parallel format)                                | proposed (real sources: P7)   | P7    |
 
 ## Reflex (`src/reflex/`)
 

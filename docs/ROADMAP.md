@@ -84,7 +84,10 @@ state, and probe output, with the dual opaque-vs-ground-truth view — once thos
   panel needs a datum the log lacks, the owning module emits it first (`docs/BACKLOG.md`).
 - **Prerequisite:** the emissions listed in `docs/BACKLOG.md` (planner token/cost accounting,
   machine-readable discovery + throughput, and the outcome-log record schemas) must exist first.
-- **Framework:** deferred, a build-phase decision (see `docs/BACKLOG.md`). Design-only for now.
+- **Framework:** decided — React 19 + Vite + zustand SPA over a thin read-only express reader
+  (JSON + SSE), built as a self-contained package so the agent root carries no UI deps, localhost-first
+  (ADR-018). The scaffold (all four panels over stub data + the dual view) is in; what remains is
+  wiring real sources once the emissions land (`docs/BACKLOG.md`).
 - **Done when:** a human can open one page and, at a glance, watch the bot, read its last N decisions
   with the "why", see its vitals / cost / discovery-rate over time, and read each panel with both the
   opaque IDs and the real names shown side by side.

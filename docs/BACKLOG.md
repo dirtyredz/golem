@@ -91,12 +91,30 @@ outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
   developed from this repo instead of `projects/EvilEye`.
 - **[P2] Viewer auth** — prismarine-viewer has none; fine on localhost, needs a proxy if ever
   exposed. The dashboard (P7) inherits the same "local only, no auth" posture.
-- **[P7] Dashboard framework choice** — deferred, a build-phase decision, not settled here. The
-  surface is read-only over JSON, so it needs little: a **suggestion** is a small static SPA plus a
-  read-only JSON/SSE endpoint over the outcome log + ratchet + probe output, reusing the
-  express/socket.io that `prismarine-viewer` already pulls in (GOTCHAS) rather than adding a heavy
-  framework. Weigh a light option (plain + SSE) against a component framework only if the four panels
-  grow interactive. Kept a suggestion until P7.
+- **[P7] Dashboard framework choice** — **DECIDED (ADR-018):** React 19 + Vite + zustand SPA over a
+  thin read-only express reader (JSON snapshot + SSE), built as a **self-contained package** so the
+  agent root carries no UI deps, localhost-first. See ADR-018 for the rationale (owner's house stack;
+  panels interactive from day one) and the deferred public-deployment open question.
+
+## Dashboard first-cut follow-ups (P7 — the scaffold is in, these finish it)
+
+The dashboard scaffold (ADR-018) runs on **stub data** with a **stub `GroundTruthView`**. To make it
+a real window on George:
+
+- **[P7] Wire real sources.** Replace `createSampleSources` in `src/dashboard/server/main.ts` with a
+  tail of the `data/runtime/` outcome log + the live `stat_sample` lane once the log lands (depends
+  on the "Dashboard emissions" block above). `main.ts` is the only swap point.
+- **[P7] Real `GroundTruthView` from the adapter.** Replace the stub table with the persisted label
+  table (`data/runtime/<worldId>/`) read through the adapter's reverse view; the dashboard already
+  consumes the `GroundTruthView` interface, so this is a one-line swap in `main.ts`.
+- **[P7] Public-deploy push-to-hosted design.** Owner will not open an inbound tunnel (ADR-018 open
+  question). Design a push-to-hosted "watch from anywhere" option (reader pushes snapshots/events
+  outward) rather than exposing the home port.
+- **[P7] Viewport hardening.** The Viewport panel embeds the prismarine-viewer at `:3007`; decide
+  behaviour when the viewer is down (placeholder is shown today) and whether to proxy vs. iframe.
+- **[P7] `package.json` merge-reconcile with the P0 branch.** This branch keeps the root manifest at
+  clean `main`; the P0 session's branch touched the root manifest. When both merge, reconcile so the
+  root still carries **no** dashboard deps (ADR-018) and the dashboard package stays self-contained.
 
 ## Known issues
 

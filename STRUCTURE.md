@@ -97,7 +97,12 @@ Rules that keep the shape honest:
 - `src/mc/` — Mineflayer implementation of the adapter: connection, respawn handling, world queries, pathfinder/pvp/hawkeye wiring
 - `src/probe/` — learnability probe: discovery-rate scoring against ground truth (calibration) and the game-feel / QA report
 - `src/watch/` — prismarine-viewer server for human observation
-- `src/dashboard/` — read-only observability web surface (viewport + stats + decisions + logs) over the agent's existing emissions; reads memory/learning/probe outputs, embeds the watch viewport, holds the ground-truth view; privileged un-relabel consumer, nothing depends on it
+- `src/dashboard/` — read-only observability web surface (viewport + stats + decisions + logs) over the agent's existing emissions; reads memory/learning/probe outputs, embeds the watch viewport, holds the ground-truth view; privileged un-relabel consumer, nothing depends on it. **A self-contained package** (own `package.json` / `node_modules`, own `tsconfig.json`; ADR-018) so the agent's root install carries no dashboard/UI deps. Sub-homes:
+  - `src/dashboard/model/` — the outcome-log envelope + `kind` union, per-kind payloads, the live lane, the API contract (a documented mirror of what the agent modules will emit)
+  - `src/dashboard/groundtruth/` — the dual-view join primitives: `opaque-text` (shared id-finder) and the stub `GroundTruthView` implementing `src/adapter/groundtruth.ts`
+  - `src/dashboard/sample/` — stub data conforming to `model/`; the only place real names appear (the stub view's backing table)
+  - `src/dashboard/server/` — the thin read-only express reader: config, sources, JSON routes, SSE, static-client, app, main (GET/HEAD only)
+  - `src/dashboard/client/` — the React 19 + Vite + zustand SPA (one file per panel under `client/src/panels/`, the dual view under `client/src/groundtruth/`, one store under `client/src/store/`; `vite.config.ts` + client `tsconfig.json` live here)
 - `data/skills/` — LLM-authored skills (generated code against the adapter API, version-controlled, one file per skill)
 
 `src/index.ts` is the composition root. `data/runtime/` (outcome logs, param history, the
@@ -119,3 +124,7 @@ None yet — only the adapter contract types exist. Watch for these as the phase
   `docs/BACKLOG.md`), never to have the dashboard reach into the live agent or invent a parallel
   format. It is also a web surface with four panels — keep each panel and the ground-truth join as
   separate files so it does not become a second God-module beside `watch/`.
+- `dashboard/` owns its own `package.json` / `node_modules` (ADR-018); the agent's root manifest must
+  stay free of dashboard/UI deps. Its only compile-time reach into the agent is the privileged
+  `import type` of `src/adapter/groundtruth.ts` (a sanctioned un-relabel consumer, ADR-016 fork 4) —
+  keep it type-only; never let it grow a runtime dependency on an agent module.
