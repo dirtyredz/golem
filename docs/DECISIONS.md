@@ -1,7 +1,75 @@
 # DECISIONS — architecture decision records (newest first)
 
-Format: context → decision → rationale → rejected alternatives. All are **proposed** as of
-2026-09-18; none has been exercised by running code yet.
+Format: context → decision → rationale → rejected alternatives. ADR-001..019 were proposed on
+2026-09-18; ADR-020/021 were made while building P1 and are exercised by running code.
+
+## ADR-021 — Reflex layer shape: intents arbitrated by priority, invariants as a guard decorator, hazards earned by evidence
+
+- **Context:** P1 had to turn ARCHITECTURE §2 layer 3 into code: rules that react in milliseconds,
+  two hard invariants that nothing can loosen at runtime (ADR-007), and learning that stays honest
+  (ADR-017). Three shapes were open: how rules act, where invariants bite, and what counts as
+  evidence for a tag.
+- **Decisions:**
+  1. **Rules return intents; the layer acts.** A rule (`reflex/rules/*`, one per file) is a small
+     state machine over events and the periodic scan returning `{ request, priority, holdMs }` or
+     null. `reflex-layer.ts` takes the highest priority, dispatches it with `preempt: true`, and lets
+     it keep the body for its hold unless a strictly higher intent arrives. Order: flee 40 >
+     retreat 30 > engage 20 > avoid 10 — engage above avoid, because a threat close enough to
+     engage is inside the avoid radius too (the reverse order made the agent only ever kite; found
+     live).
+  2. **Invariants are a frozen `GameAdapter` decorator** (`reflex/invariants/guard.ts`) plus the
+     pushed cost table. The composition root hands the guarded adapter to everything above the
+     body — reflex, the P0 walk, later skills and the planner — so no caller can issue a `break`
+     underfoot or a `navigate` into a lethal voxel. The guard has no setter; the tag store it reads
+     only grows.
+  3. **Tags need evidence.** A `damaged` attributed to a block → `harmful-contact` (penalty). A
+     `died` attributed to a block → `lethal-contact` (impassable) **only if that block already hurt
+     the agent on an earlier tick**; otherwise it is harmful. An unattributed hit teaches nothing.
+     The body attributes contact to the solid voxel it is inside of first, else the voxel at its
+     feet.
+  4. **Mortality is a learner in memory** (`memory/mortality.ts`): mean depletion per stat across
+     deaths, no anchor before two deaths, confidence discounted by thin evidence. Only
+     `flee-low-vital` consults it, and only above a confidence param.
+- **Rationale:** Intents keep rules pure and testable and put the one "who wins" decision in one
+  place. A decorator makes the invariants structural (a caller cannot bypass what it never
+  received) without touching the body. The evidence rule exists because the first live run tagged a
+  vine lethal and a tropical fish a threat — a mis-attribution (see ADR-020's off-by-one) that
+  showed how cheaply a one-shot death poisons memory: the ground under the agent's feet must never
+  become impassable by accident.
+- **Rejected:** rules calling `act()` directly (two rules fighting over the body every scan);
+  enforcing invariants inside `src/mc/` (would need to name what "underfoot" means per game, and
+  the planner would not see the refusal as an ordinary `ActionResult`); tagging lethal on any
+  block-attributed death (poisons memory on the first mis-attribution).
+
+## ADR-020 — Learned hazards reach the pathfinder through a pushed cost table; the pathfinder's built-in instincts are cleared
+
+- **Context:** ADR-005 said "learned hazard blocks are pushed into the movement-cost table" and
+  ARCHITECTURE promised "first lava death is its last". The seam had to cross the clean-room
+  boundary: memory holds `block_142: lethal-contact`; `mineflayer-pathfinder` wants a registry id
+  in `Movements.blocksToAvoid`. And `Movements` ships with fire, cobweb, and lava in that set by
+  default — a hand-coded Minecraft instinct the P0 body inherited silently, which would have made
+  the first lava death never happen and the benchmark quietly dishonest.
+- **Decision:** A new push face on the contract, `GameAdapter.setNavigationCosts(NavigationCosts)`
+  (`src/adapter/navigation.ts`): opaque `impassable[]` and `penalties[{type, cost}]`, plain JSON.
+  The reflex layer derives it from the tag store (`reflex/invariants/lethal-contact.ts`) and pushes
+  it on start, on every new hazard tag, and on every param change. `src/mc/actions/navigation.ts`
+  resolves the ids through the label table's reverse view (the body minted them, so it may read
+  them back) into `blocksToAvoid` (impassable) and an `exclusionAreasStep` penalty map, and installs
+  the same `Movements` on `mineflayer-pvp` (which otherwise swaps in its own defaults on every
+  `attack`). `blocksToAvoid` is **cleared** at construction; the instinct list in `src/mc/README.md`
+  stays empty. Contract version stays 1 (additive).
+- **Rationale:** Push, not per-request: a skill or planner that forgets to pass an avoid list
+  must still be protected, and the table changes rarely (on a new tag) while routes are computed
+  constantly. The body resolving opaque→real is the same privilege it already has as the minter; no
+  agent layer ever sees the key. Clearing the plugin's defaults is what makes the lava death — and
+  the tag that follows — a measurement instead of a given. Verified live: the first lava contact
+  produced `harmful-contact`, the death `lethal-contact`, and the table was applied to the
+  pathfinder within the same tick.
+- **Rejected:** an `avoid` field on each `navigate` request (protection depends on every caller
+  remembering); minting every registry block name up front so the body could map by name (fills
+  the label table with a thousand unseen ids and breaks "entries = what was seen"); leaving the
+  plugin's default avoid set in place and listing it as an instinct (three entries on a list that
+  should be empty, and no first lava death to learn from).
 
 ## ADR-019 — The rig is Minecraft 1.21.4, pinned by the viewer's ceiling; 1.21.1 is the fallback
 

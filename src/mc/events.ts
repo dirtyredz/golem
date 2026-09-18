@@ -6,7 +6,12 @@
  * Coalescing: vitals are compared against the last emitted reading and flushed once per physics
  * tick, so a burst of health packets in one tick yields one `stat_changed` per stat. A downward
  * health step additionally emits `damaged`, attributed from the most recent `damage_event` packet
- * (1.20.2+: source type + cause entity), or `unattributed`.
+ * (1.20.2+: source type + cause entity). With no attacking entity the source is the block the
+ * body is IN CONTACT with (the voxel at its feet, else at its head) when there is one — that is
+ * what lets memory tag `block_142` as harmful without anyone naming lava — or `unattributed`.
+ *
+ * Every event passes the string audit (`string-filter.ts`) on its way out; a leak is logged,
+ * loudly, once per distinct string.
  *
  * Listeners are called synchronously and must be fast; a throwing listener is logged, never fatal.
  */
@@ -14,6 +19,7 @@
 import type { Bot } from "mineflayer";
 import type { Block } from "prismarine-block";
 import type { Entity } from "prismarine-entity";
+import type { Item } from "prismarine-item";
 
 import type { AdapterEvent, DamageSource, EventListener, Unsubscribe } from "../adapter/events.js";
 import type { LocalVolume } from "../adapter/geometry.js";
@@ -21,7 +27,15 @@ import type { CauseId, StatId, StatReading } from "../adapter/ids.js";
 import type { LabelMinter } from "../adapter/labels.js";
 import type { EntityHandles } from "./handles.js";
 import { OBSERVATION_LIMITS, isInsideVolume } from "./observe.js";
-import { entityTypeId, isEmptyBlock, readVitals, toVec3 } from "./perception.js";
+import {
+  INVENTORY_CAPACITY,
+  INVENTORY_WINDOW_OFFSET,
+  entityTypeId,
+  isEmptyBlock,
+  readVitals,
+  toVec3,
+} from "./perception.js";
+import { findRawStrings } from "./string-filter.js";
 
 interface DamagePacket {
   entityId: number;
@@ -46,6 +60,7 @@ export class EventBridge {
   private vitalsDirty = false;
   private lastDamage: LastDamage | null = null;
   private readonly deadEntities = new Set<number>();
+  private readonly reportedLeaks = new Set<string>();
   private bot: Bot | null = null;
   private handles: EntityHandles | null = null;
 
@@ -66,6 +81,11 @@ export class EventBridge {
   }
 
   emit(event: AdapterEvent): void {
+    for (const leak of findRawStrings(event)) {
+      if (this.reportedLeaks.has(leak)) continue;
+      this.reportedLeaks.add(leak);
+      this.log(`STRING LEAK in ${event.kind} event: ${leak}`);
+    }
     for (const listener of this.listeners) {
       try {
         listener(event);
@@ -108,6 +128,9 @@ export class EventBridge {
     });
     bot.on("blockUpdate", (oldBlock, newBlock) => {
       if (this.bot === bot) this.onBlockUpdate(bot, oldBlock, newBlock);
+    });
+    bot.inventory.on("updateSlot", (slot, oldItem, newItem) => {
+      if (this.bot === bot) this.onInventorySlot(slot, oldItem, newItem);
     });
   }
 
@@ -156,7 +179,10 @@ export class EventBridge {
   private recordDamage(bot: Bot, packet: DamagePacket): void {
     // The damage-type registry id is stable for the pinned version; minted, it is an opaque cause.
     const cause = this.labels().mint("cause", `damage_type:${packet.sourceTypeId}`);
-    const attacker = packet.sourceCauseId >= 0 ? bot.entities[packet.sourceCauseId] : undefined;
+    // Protocol: `sourceCauseId` is the entity id PLUS ONE, 0 = no entity (an off-by-one that P0
+    // got wrong, which mis-attributed hits to unrelated entities — docs/GOTCHAS.md).
+    const causeEntityId = packet.sourceCauseId - 1;
+    const attacker = causeEntityId >= 0 ? bot.entities[causeEntityId] : undefined;
     const source: DamageSource =
       attacker && this.handles
         ? {
@@ -164,8 +190,62 @@ export class EventBridge {
             handle: this.handles.handleFor(attacker.id),
             type: entityTypeId(this.labels(), attacker),
           }
-        : { kind: "unattributed" };
+        : (this.contactBlockSource(bot) ?? { kind: "unattributed" });
     this.lastDamage = { tick: this.tickCount, cause, source };
+  }
+
+  /**
+   * The non-empty voxel the body occupies, as a damage source. Of the feet and head voxels, a
+   * SOLID one wins (being inside a wall is the more plausible contact than the liquid or plant
+   * around the feet); otherwise the feet. Found live: lava that turned to obsidian around the
+   * body was first attributed to the water at its feet.
+   */
+  private contactBlockSource(bot: Bot): DamageSource | null {
+    const feet = bot.entity.position.floored();
+    const occupied = [feet, feet.offset(0, 1, 0)]
+      .map((pos) => bot.blockAt(pos))
+      .filter((block): block is Block => block !== null && !isEmptyBlock(block));
+    const block = occupied.find((b) => b.boundingBox === "block") ?? occupied[0];
+    if (!block) return null;
+    return {
+      kind: "block",
+      pos: toVec3(block.position),
+      type: this.labels().mint("block", block.name),
+    };
+  }
+
+  private onInventorySlot(windowSlot: number, oldItem: Item | null, newItem: Item | null): void {
+    const own = windowSlot - INVENTORY_WINDOW_OFFSET;
+    if (own < 0 || own >= INVENTORY_CAPACITY) return;
+    const labels = this.labels();
+    if (oldItem && newItem && oldItem.type === newItem.type) {
+      const delta = newItem.count - oldItem.count;
+      if (delta !== 0) {
+        this.emit({
+          kind: "inventory_changed",
+          tick: this.tickCount,
+          item: labels.mint("item", newItem.name),
+          delta,
+        });
+      }
+      return;
+    }
+    if (oldItem) {
+      this.emit({
+        kind: "inventory_changed",
+        tick: this.tickCount,
+        item: labels.mint("item", oldItem.name),
+        delta: -oldItem.count,
+      });
+    }
+    if (newItem) {
+      this.emit({
+        kind: "inventory_changed",
+        tick: this.tickCount,
+        item: labels.mint("item", newItem.name),
+        delta: newItem.count,
+      });
+    }
   }
 
   private onEntitySpawn(bot: Bot, entity: Entity): void {

@@ -20,7 +20,7 @@ import hawkeyePlugin from "minecrafthawkeye";
 import type { McConfig } from "./config.js";
 import { readWorldIdentity, type WorldIdentity } from "./world-id.js";
 
-const { pathfinder, Movements } = pathfinderPlugin;
+const { pathfinder } = pathfinderPlugin;
 const { plugin: pvp } = pvpPlugin;
 const hawkeye = hawkeyePlugin.default;
 
@@ -190,17 +190,11 @@ export class BotSession extends EventEmitter<SessionEvents> {
     });
   }
 
+  /** Load the three plugins. The movement-cost table is installed by `actions/navigation.ts` on attach. */
   private loadPlugins(bot: Bot): void {
     bot.loadPlugin(pathfinder);
     bot.loadPlugin(pvp);
     bot.loadPlugin(hawkeye);
-    const movements = new Movements(bot);
-    // Locomotion only: `navigate` never edits the world. Digging / scaffolding return in P1 as
-    // explicit actions, and the learned-hazard cost table hooks into this same object then.
-    movements.canDig = false;
-    movements.scafoldingBlocks = [];
-    movements.allow1by1towers = false;
-    bot.pathfinder.setMovements(movements);
   }
 
   private handleLost(reason: string): void {

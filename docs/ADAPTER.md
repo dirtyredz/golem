@@ -2,10 +2,11 @@
 
 The single interface `src/mc/` implements today and the EvilEye in-engine harness implements later.
 Types live in `src/adapter/`; this page is the map of what they mean and why. Status: **contract
-defined; the Mineflayer side implements the P0 subset** (`navigate` / `move` / `look` / `wait` /
-`stop` / `respawn`, the bounded snapshot, the P0 events; see `src/mc/README.md`). The label table
-is implemented in `src/adapter/label-table.ts` (privileged, outside the barrel, game-agnostic so
-the EvilEye client reuses it).
+defined; the Mineflayer side implements the P0 + P1 subset** (`navigate` / `move` / `look` /
+`wait` / `stop` / `respawn` / `attack` / `break` / `place` / `interact` / `use_held` / `select`,
+the bounded snapshot, the events, the navigation cost table; see `src/mc/README.md`). The label
+table is implemented in `src/adapter/label-table.ts` (privileged, outside the barrel,
+game-agnostic so the EvilEye client reuses it).
 
 ## What it is, in one line
 
@@ -23,12 +24,22 @@ out, nothing else. It is where ADR-009/010/012 stop being prose and become a typ
 | `actions.ts`      | `ActionRequest` union, `ActionResult`, `ObservedEffect`, `FailureReason`               | agent layers, `mc/`            |
 | `events.ts`       | `AdapterEvent` union, listener types                                                   | agent layers, `mc/`            |
 | `capabilities.ts` | `CapabilityDeclaration`                                                                | agent layers, `mc/`            |
+| `navigation.ts`   | `NavigationCosts` — the pushed table of impassable / penalised opaque block types      | reflex, `mc/`                  |
 | `adapter.ts`      | the `GameAdapter` interface                                                            | agent layers, `mc/`            |
 | `index.ts`        | agent-facing barrel — the ONLY import path for layers above the adapter                | agent layers                   |
 | `labels.ts`       | **privileged** forward minter (`LabelMinter`), on-disk table shape                     | `mc/` (and the table impl)     |
 | `groundtruth.ts`  | **privileged** reverse view (`GroundTruthView`) and `AdapterBundle`                    | `probe/`, `watch/`, `index.ts` |
 
-## The four faces of the contract
+## The faces of the contract
+
+**Navigation costs (push, down).** `setNavigationCosts({ impassable, penalties })` replaces the
+body's movement-cost table: opaque block types it must never path into, and ones it crosses only
+at a price. Honoured by every later `navigate` and by the pursuit inside `attack`, whoever issued
+the action — so the reflex layer's lethal-contact invariant protects a skill that forgot to ask.
+The body resolves the ids through the label table it minted from; nothing above it learns a name
+(ADR-020).
+
+The four original faces:
 
 **Observation (pull).** `observe(query)` returns a `Snapshot`: `self` (position, orientation,
 velocity, `stat_N` readings, `attr_N` states, held stack, equipment), nearby `entities` (handle,
@@ -48,7 +59,8 @@ running one. A result is `done | failed | cancelled` plus a fixed-vocabulary `re
 of `ObservedEffect`s seen in the action's window — what changed, never what it "means".
 
 **Events (push).** `subscribe(listener)` streams `damaged` (stat, delta, on-screen `cause_N`,
-attributed source), `stat_changed`, `entity_appeared` / `entity_left`, `block_changed`,
+attributed source: the attacking entity, else the block the body is in contact with — a solid one
+it is inside of first, else the one at its feet — else `unattributed`), `stat_changed`, `entity_appeared` / `entity_left`, `block_changed`,
 `attr_changed`, `inventory_changed`, `action_result`, `died` / `respawned`, `teaching`, `signal`
 (a nameless cue such as a sound), and `session` (link state — the process must survive `lost`).
 
@@ -121,5 +133,13 @@ request ids, event fan-out) is BACKLOG P2 and does not change these types.
   exposed faces = at least one empty neighbour.
 - **`stat_changed` coalescing:** once per physics tick, per stat, against the last emitted value.
 - **Serialization:** one action at a time; a non-preempt request queues; `preempt` cancels.
+- **String channel (P1):** every event and snapshot passes `src/mc/string-filter.ts`
+  `findRawStrings` — a structural audit that any string not an opaque id / handle / session uuid /
+  contract vocabulary word is a leak, logged as `STRING LEAK`. `relabelText` exists for
+  `teaching.text` (still off on the rig). Default action timeouts: `navigate` 60 s, `attack` 15 s,
+  `break` 30 s.
+- **Ranged `attack`:** the body equips a launcher from the inventory by itself; with none, the
+  request falls back to melee. Verified live on 1.21.4 (docs/GOTCHAS.md).
 
-Still deferred: the string filter behind `teaching.text` (P1), containers / combine surfaces (P1).
+Still deferred: containers / combine surfaces and the inventory actions that need them
+(`combine`, `equip`, `drop`, `transfer`, `collect`, `close`), structured teaching.

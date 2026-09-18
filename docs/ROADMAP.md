@@ -5,9 +5,11 @@ agent; P6 is the transfer to EvilEye and is deliberately last. P7 is the observa
 cross-cutting reader that accretes as its data sources land (viewport with `watch/` at P0, panels as
 P2/P3/P5 emit) and is drawn together once the emissions are real; it is numbered after P6 only to
 keep the EvilEye milestone's number stable, not because it depends on the transfer. Status as of
-2026-09-18: **P0 built and statically verified** (body, label table, viewport, on/off runner);
-its live acceptance run against a 1.21.4 server is pending. The dashboard (P7) has a first cut on
-stub data.
+2026-09-18: **P0 built and live-verified**; **P1 built** — reflex rules, both invariants (unit
+tested), the P1 body actions, the hazard-tag → cost-table seam, and the mortality learner, each
+piece fired live against the 1.21.4 server (flee on `damaged`, lava → `harmful` → `lethal` →
+impassable, zombie → `threat` → engage/avoid, hawkeye shot landed). The "survive a night on
+reflexes alone" acceptance run is pending. The dashboard (P7) has a first cut on stub data.
 
 ## P0 — Body, adapter skeleton, watch
 
@@ -28,6 +30,9 @@ stub data.
 - `src/memory/` (minimal): hazard/affordance tag store so a damage event can tag `block_142`.
 - **Done when:** the bot survives a night in the open on reflexes alone, and its first lava death
   is its last (the tag sticks and the pathfinder routes around it). Unit tests on every invariant.
+- **Status:** built (ADR-020/021). Pieces verified live; the night-survival run is the open
+  acceptance. Still unsupported in the body: containers / combine surfaces and their actions,
+  structured teaching (`docs/BACKLOG.md`).
 
 ## P2 — Skill library, planner, retrieval
 

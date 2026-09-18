@@ -18,17 +18,42 @@ As of 2026-09-18 nothing is built; this is the trough of decisions the proposal 
 - **[P0, decided: ADR-019] Which Minecraft version is the rig?** 1.21.4, fallback 1.21.1. **Still
   to confirm live [P0]:** pathfinder walks, auto-respawn, and the viewer render on 1.21.4 — the
   code is written, no server has been connected to yet.
-- **[P1] Which invariants are truly game-agnostic?** "Never remove the block underfoot" assumes
-  gravity and diggable ground; flag any invariant that would not hold in EvilEye.
-- **[P1] Fitness function shape.** Survival time, deaths/hour, goal progress, resource delta — how
-  weighted, and how to keep the optimizer from learning "stand still in a hole."
+- **[P6] Which invariants are truly game-agnostic?** Built in P1 as fixed code
+  (`src/reflex/invariants/`): **`lethal-contact`** is safe anywhere a game has voxels the body can
+  occupy (it only says "never enter a tagged type"). **`underfoot`** assumes gravity and diggable
+  ground — in a game with neither it is harmless but pointless, and its footprint constant
+  (`FOOTPRINT = 0.3`, a 0.6-wide body) is a body-size assumption the EvilEye harness must confirm
+  or the guard must read from capabilities. Also EvilEye-dependent: contact attribution in the
+  body (feet/head voxel) and "reach = 4.5" in `manipulate.ts` are Minecraft's numbers, on the body
+  side where they belong.
+- **[P4] Fitness function shape.** Survival time, deaths/hour, goal progress, resource delta — how
+  weighted, and how to keep the optimizer from learning "stand still in a hole." The knobs it will
+  turn exist now: `REFLEX_PARAM_SCHEMA` (15 params with bounds and steps) via
+  `ReflexParamStore.set`. First candidates from the live runs: `engageHoldMs` (3 s is shorter than
+  a pursuit — engage times out and alternates with avoid before the kill) and `fleeDistance` vs.
+  `fleeHoldMs` (a 12-voxel flee usually times out at 4 s, though it has moved).
 - **[P2] Adapter wire protocol.** The contract types are already plain JSON (ADR-016), so only
   the framing is open: JSON over WebSocket, request ids for `act`/`observe`, event fan-out. Define
   it early enough that `src/mc/` can be tested through it too, so the two implementations cannot
   drift.
-- **[P1] `entity_left` on kill.** The contract reports `removed` vs `out_of_range` only. Decide
+- **[P2] `entity_left` on kill.** The contract reports `removed` vs `out_of_range` only. Decide
   whether a kill the agent caused deserves its own observed effect (a human sees the death
-  animation) or whether `removed` right after `attack` is enough signal.
+  animation) or whether `removed` right after `attack` is enough signal. P1 data point: a melee
+  `attack` that kills resolves `done` with `entity_left` in its effects; one that times out with
+  the target alive resolves `failed / timeout`, so the outcome is already distinguishable.
+- **[P2] A lethal tag on a liquid the agent must sometimes cross.** The evidence rule makes any
+  block that hurt-then-killed impassable. For a liquid that drowns (hurt while submerged, then a
+  drowning death) that is a correct lesson with a costly consequence: every river becomes a wall.
+  Seen in a P1 test run (an RCON-induced mess, memory deleted), not yet in honest play. Options
+  when it shows up for real: let `lethal-contact` decay into a high penalty when the agent later
+  crosses the type unharmed (evidence both ways), or let the planner (P2) propose a downgrade as a
+  lesson. Do NOT special-case liquids in the body — that is an instinct.
+- **[P2] Block-contact attribution has blind spots.** The body attributes a non-entity hit to the
+  voxel it occupies (solid first, else feet). Hazards that hurt from BESIDE or BELOW (a cactus, a
+  magma block underfoot, a fall) stay `unattributed` and unlearned. `damage_event` also carries an
+  optional `sourcePosition` (explosions) that is not used yet. Decide whether "the block I am
+  standing on" is a second, weaker attribution (risk: fall damage tags the ground) or whether these
+  are simply lessons the planner distils (P2/P4).
 - **[P2] Does relabeling leak through structure?** Numeric IDs are permuted, but counts, drop
   tables, and spawn patterns are still Minecraft's. Decide whether that is acceptable (a human also
   sees the structure) or whether the probe should report a "prior-leak" estimate.
@@ -91,12 +116,21 @@ outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
   loudly if the client isn't built so the tray can surface it. BLOCKED until `feat/p0-george-runner`
   and `feat/dashboard-observability` are both merged to `main` (the dashboard only lives on the other
   branch). Split: the runner/tray owns process orchestration, the dashboard session owns internals.
-- **[P1] P0 body gaps to close.** `hud.container` / `hud.combine` are always `null` (no inventory
-  UI yet); `teaching` is always empty (structured teaching is P1 string-channel work);
+- **[P2] Body gaps still open after P1.** `hud.container` / `hud.combine` are always `null` and
+  `combine` / `equip` / `drop` / `transfer` / `collect` / `close` resolve `unsupported` (no
+  inventory UI yet); `teaching` is always empty (structured teaching);
   `capabilities.observation.light` is false (`bot.blockAt(pos).light` exists — wire it);
   `navigate` to an entity targets its position at call time (no follow); a non-preempt action
-  arriving while one runs **queues** rather than failing (decide whether reflex wants `blocked`);
-  `entity_left.reason` is `removed` only when `entityDead` fired first.
+  arriving while one runs **queues** rather than failing; `entity_left.reason` is `removed` only
+  when `entityDead` fired first. Ranged `attack` is verified only against a stationary target at
+  6 voxels (GOTCHAS).
+- **[P2] The P0 walk does not resume after a reflex preempt.** When a flee / avoid cancels its
+  `navigate`, `p0-walk.ts` waits for the next `respawned` / `connected`. Harmless (the reflex
+  layer keeps George moving when it matters) and the walk is deleted when the planner lands, so
+  not worth fixing in place.
+- **[P2] Reflex scan cadence vs. event volume.** The threat scan pulls a blocks-free snapshot
+  every `scanIntervalMs` (250 ms). Cheap today; if `maxEntities` grows or the EvilEye harness is
+  over a socket, decide whether the scan should ride on `entity_appeared/left` deltas instead.
 - **[P1] Label table swap on world change.** A reconnect into a different world opens that world's
   table (`mineflayer-adapter.ts`), but ids minted into the old table by in-flight events during the
   swap are not re-minted; treat a world change as a session restart until P3 makes it matter.
@@ -165,8 +199,15 @@ stop` mid-retry stopped him gracefully in ~1.8 s (ran every hook, self-exited, n
   the server tracks (its view distance), while `block_changed` is bounded to the max observation
   volume. Decide in P1 whether reflex wants the same bound on entities (needs a per-tick in/out
   scan) or keeps the wider "heard it coming" range.
-- **Spawn is hostile at night.** George died twice within 15 s of respawning during the smoke run
-  (same `cause_N`, once attributed to an `entity_N`). Expected on a survival server with no reflex
-  layer; P1's flee-on-damage rule is the fix, not a spawn-protection hack.
+- **Spawn is hostile at night.** George died twice within 15 s of respawning during the P0 smoke
+  run. With the P1 reflex layer (2026-09-18) he kited a zombie for 90 s with zero deaths and, once
+  engage outranked avoid, killed one. The full night-survival acceptance run is still to be done.
+- **P1 live runs (2026-09-18, three ~2–5 min sessions + a second-bot probe):** flee fired on RCON
+  `damage 9` and on lava contact; lava → `harmful-contact` ×3 → death → `lethal-contact` →
+  `navigation costs applied: 1 block types` on the pathfinder, memory persisted and reloaded;
+  zombie → `threat` → avoid / engage / kill; mortality anchor reported after the second death
+  (confidence 0.67); no crash across four deaths and respawns; zero `STRING LEAK` lines; graceful
+  stop ran every hook including the memory flush. The P0 `damage_event` off-by-one was found and
+  fixed in the process (GOTCHAS). The test-run `memory.json` was deleted afterwards.
 - `test/` uses `node:test` via `npm test` (added in P0, ahead of the ROADMAP P1 "test runner"
   note); no coverage of `src/mc/` beyond `world-id` because everything else needs a live bot.

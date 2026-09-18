@@ -1,7 +1,8 @@
 /**
- * Action dispatch for the P0 subset: `navigate`, `move`, `look`, `wait`, `stop`, `respawn`.
- * Everything else in the vocabulary resolves `failed / unsupported` — never throws, never
- * advertised in capabilities.
+ * Action dispatch: the P0 locomotion set (`navigate`, `move`, `look`, `wait`, `stop`, `respawn`)
+ * plus the P1 set — `attack` (`combat.ts`), `break` / `place` / `interact` / `use_held` / `select`
+ * (`manipulate.ts`). Everything else in the vocabulary resolves `failed / unsupported` — never
+ * throws, never advertised in capabilities.
  *
  * Serialization: one body action at a time. A request arriving while one runs QUEUES behind it,
  * unless `preempt: true` (the reflex layer's right), which cancels the running action first — its
@@ -16,6 +17,7 @@
 
 import type { Bot } from "mineflayer";
 import pathfinderPlugin from "mineflayer-pathfinder";
+import type { Entity } from "prismarine-entity";
 import { Vec3 as MfVec3 } from "vec3";
 
 import type {
@@ -26,32 +28,27 @@ import type {
   MoveControls,
   NavTarget,
   ObservedEffect,
-} from "../adapter/actions.js";
-import type { AdapterEvent } from "../adapter/events.js";
-import type { ActionHandle, StatId, StatReading } from "../adapter/ids.js";
-import type { EventBridge } from "./events.js";
-import type { EntityHandles } from "./handles.js";
-import { toVec3 } from "./perception.js";
+} from "../../adapter/actions.js";
+import type { AdapterEvent } from "../../adapter/events.js";
+import type { ActionHandle, EntityHandle, StatId, StatReading } from "../../adapter/ids.js";
+import type { EventBridge } from "../events.js";
+import type { EntityHandles } from "../handles.js";
+import { toVec3 } from "../perception.js";
+import { Cancelled, Failed, sleep, type CancelSignal } from "./cancel.js";
+import { attackMelee, attackRanged, findLauncher } from "./combat.js";
+import { breakBlock, interact, placeBlock, selectSlot, useHeld } from "./manipulate.js";
 
 const { goals } = pathfinderPlugin;
 
-/** Default give-up for pathing when the caller sets no `timeoutMs`. */
-const NAVIGATE_TIMEOUT_MS = 60_000;
+/** Default give-ups when the caller sets no `timeoutMs`. */
+const DEFAULT_TIMEOUT_MS: Partial<Record<ActionRequest["kind"], number>> = {
+  navigate: 60_000,
+  attack: 15_000,
+  break: 30_000,
+};
 const DEFAULT_NAV_TOLERANCE = 1;
 /** Position delta below which no `moved` effect is reported. */
 const MOVED_EPSILON = 0.05;
-
-class Cancelled extends Error {
-  constructor(readonly outcome: "cancelled" | "timeout") {
-    super(outcome);
-  }
-}
-
-class Failed extends Error {
-  constructor(readonly reason: FailureReason) {
-    super(reason);
-  }
-}
 
 interface Running {
   readonly handle: ActionHandle;
@@ -84,27 +81,13 @@ function effectFromEvent(event: AdapterEvent, vitals: Map<StatId, number>): Obse
       return { kind: "block_changed", pos: event.pos, from: event.from, to: event.to };
     case "entity_left":
       return { kind: "entity_left", handle: event.handle };
+    case "inventory_changed":
+      return event.delta > 0
+        ? { kind: "item_gained", item: event.item, count: event.delta }
+        : { kind: "item_lost", item: event.item, count: -event.delta };
     default:
       return null;
   }
-}
-
-function sleep(ms: number, signal: { cancelled: () => Cancelled | null }): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const timer = setInterval(() => {
-      const c = signal.cancelled();
-      if (c) {
-        clearInterval(timer);
-        reject(c);
-      }
-    }, 50);
-    setTimeout(() => {
-      clearInterval(timer);
-      const c = signal.cancelled();
-      if (c) reject(c);
-      else resolve();
-    }, ms);
-  });
 }
 
 export class ActionDispatcher {
@@ -143,7 +126,7 @@ export class ActionDispatcher {
     if (bot === null) throw new Error("mc: no link to the game (session lost)");
 
     let cancel: Cancelled | null = null;
-    const signal = { cancelled: () => cancel };
+    const signal: CancelSignal = { cancelled: () => cancel };
     this.running = {
       handle,
       cancel: (outcome) => {
@@ -158,8 +141,7 @@ export class ActionDispatcher {
       if (effect) effects.push(effect);
     });
     const startPos = toVec3(bot.entity.position);
-    const timeoutMs =
-      options.timeoutMs ?? (request.kind === "navigate" ? NAVIGATE_TIMEOUT_MS : undefined);
+    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS[request.kind];
     const timer =
       timeoutMs !== undefined
         ? setTimeout(
@@ -222,21 +204,18 @@ export class ActionDispatcher {
     return result;
   }
 
-  /** Leave no control held or path in progress after an action ends, however it ended. */
+  /** Leave no control held, path in progress, or pursuit running after an action ends, however it ended. */
   private settleBody(bot: Bot): void {
     try {
       bot.clearControlStates();
       if (bot.pathfinder?.isMoving()) bot.pathfinder.stop();
+      if (bot.pvp?.target) bot.pvp.forceStop();
     } catch {
       // The bot object may already be gone; nothing to settle.
     }
   }
 
-  private async perform(
-    bot: Bot,
-    request: ActionRequest,
-    signal: { cancelled: () => Cancelled | null },
-  ): Promise<void> {
+  private async perform(bot: Bot, request: ActionRequest, signal: CancelSignal): Promise<void> {
     switch (request.kind) {
       case "navigate":
         return this.navigate(
@@ -253,24 +232,40 @@ export class ActionDispatcher {
         return sleep(request.durationMs, signal);
       case "respawn":
         return this.respawn(bot);
+      case "attack":
+        return this.attack(bot, request.handle, request.ranged === true, signal);
+      case "break":
+        return breakBlock(bot, request.pos, signal);
+      case "place":
+        return placeBlock(bot, request.pos, request.face, request.slot);
+      case "interact":
+        return interact(bot, request.target, (t) => this.resolveEntity(bot, t.handle));
+      case "use_held":
+        return useHeld(bot, request.durationMs, signal);
+      case "select":
+        return selectSlot(bot, request.slot);
       default:
         throw new Failed("unsupported");
     }
   }
 
-  private resolveTarget(bot: Bot, target: NavTarget): MfVec3 {
-    if (target.kind === "point") return new MfVec3(target.pos.x, target.pos.y, target.pos.z);
-    const id = this.ctx.handles().gameIdFor(target.handle);
+  private resolveEntity(bot: Bot, handle: EntityHandle): Entity {
+    const id = this.ctx.handles().gameIdFor(handle);
     const entity = id === undefined ? undefined : bot.entities[id];
     if (!entity || !entity.isValid) throw new Failed("no_such_target");
-    return entity.position.clone();
+    return entity;
+  }
+
+  private resolveTarget(bot: Bot, target: NavTarget): MfVec3 {
+    if (target.kind === "point") return new MfVec3(target.pos.x, target.pos.y, target.pos.z);
+    return this.resolveEntity(bot, target.handle).position.clone();
   }
 
   private async navigate(
     bot: Bot,
     target: NavTarget,
     tolerance: number,
-    signal: { cancelled: () => Cancelled | null },
+    signal: CancelSignal,
   ): Promise<void> {
     const point = this.resolveTarget(bot, target);
     const goal = new goals.GoalNear(point.x, point.y, point.z, tolerance);
@@ -297,7 +292,7 @@ export class ActionDispatcher {
     bot: Bot,
     controls: MoveControls,
     durationMs: number,
-    signal: { cancelled: () => Cancelled | null },
+    signal: CancelSignal,
   ): Promise<void> {
     if (controls.look) await bot.look(controls.look.yaw, controls.look.pitch, true);
     bot.setControlState("forward", controls.forward === 1);
@@ -325,5 +320,17 @@ export class ActionDispatcher {
     const respawned = this.ctx.waitForRespawn();
     bot.respawn();
     await respawned;
+  }
+
+  private async attack(
+    bot: Bot,
+    handle: EntityHandle,
+    ranged: boolean,
+    signal: CancelSignal,
+  ): Promise<void> {
+    const target = this.resolveEntity(bot, handle);
+    const launcher = ranged ? findLauncher(bot) : null;
+    if (launcher) return attackRanged(bot, target, launcher, signal);
+    return attackMelee(bot, target, signal);
   }
 }

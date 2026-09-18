@@ -82,7 +82,19 @@ expensive to rediscover.
   mutation before trusting a long run.
 - **Combat and dodging are reflex-speed, not LLM-speed.** A creeper fuse is ~1.5 s; an LLM round
   trip is longer than that. Anything that must happen in milliseconds lives in `src/reflex/` /
-  `src/mc/`, never in a planner decision.
+  `src/mc/`, never in a planner decision. The reflex listener never awaits: rules are synchronous
+  and return intents; the dispatch is fire-and-forget (`reflex-layer.ts`).
+- **Engage must outrank avoid, or it never fires.** A threat inside `engageDistance` is inside
+  `avoidRadius` too, so with avoid above engage the agent only ever kites (seen live: 90 s of
+  `avoid-radius` steps, zero attacks). Priorities live in one place, `reflex/rule.ts`.
+- **A one-shot death must not tag the ground.** `lethal-contact` requires that the block already
+  hurt the agent on an earlier tick; otherwise the plant the agent stood in when a zombie landed
+  the fatal blow becomes impassable. `memory/hazard-learning.ts`; the first live run tagged a vine
+  lethal before this rule existed (with the off-by-one below feeding it).
+- **Runtime memory from a test run is a real lesson to George.** `data/runtime/<worldId>/memory.json`
+  survives restarts on purpose. RCON-induced lava, obsidian, and water contact during P1 testing
+  left tags that would have shaped the acceptance run; the file was deleted afterwards. Delete it
+  (or use a fresh world) before a run whose numbers matter.
 - **Respawn is the reset, but the process is not.** The Node process must survive death; a crash
   on the `death` event loses the candidate epoch. `src/mc/session.ts` handles `kicked` / `end` with
   a backoff reconnect and auto-respawns; `src/runner/signals.ts` logs unhandled rejections instead
@@ -130,6 +142,28 @@ Movements, goals } = pf;` — `mineflayer-pvp` exposes `.plugin`, `minecrafthawk
   `.default` (its `export default` under CJS interop). All three type-check against their bundled
   `.d.ts` with `esModuleInterop`; no shim was needed in P0. Load each with `bot.loadPlugin(...)`
   **after** `spawn`, and reload them on every reconnect — a reconnect is a new `Bot` object.
+- **`damage_event.sourceCauseId` / `sourceDirectId` are the entity id PLUS ONE; 0 means none.**
+  P0 indexed `bot.entities[sourceCauseId]` directly, so every hit was attributed to an unrelated
+  entity (a tropical fish became a "threat") or fell through to the block-contact fallback (a vine
+  became "lethal"). `src/mc/events.ts` subtracts one, as mineflayer's own `entityHurt` does.
+- **`mineflayer-pathfinder`'s `Movements` ships with fire, cobweb, and lava in `blocksToAvoid`,
+  and `mineflayer-pvp` builds its OWN `Movements`** (same defaults, `canDig: true`) and installs it
+  on every `attack()`. Both are hand-coded instincts. `src/mc/actions/navigation.ts` clears the
+  set and hands the same table to `bot.pvp.movements`; do not "fix" a lava death by putting them
+  back (ADR-020, `src/mc/README.md` instinct list).
+- **`minecrafthawkeye` is module-global, single-bot state.** `oneShot(target, weapon)` equips the
+  launcher from the inventory BY NAME, fires, and signals completion only through the bot's
+  `auto_shot_stopped` event — it returns nothing and never rejects. Its `Weapons` enum is not
+  exported at runtime (the `.d.ts` says it is); `src/mc/actions/combat.ts` mirrors the names.
+  **Verified on 1.21.4:** a bow shot at a stationary target 6 voxels away hit (20 → 10 HP), one
+  arrow consumed. Moving targets and longer ranges are unverified; if aim misbehaves, document it
+  here rather than fighting the plugin.
+- **A standing bot does not sink when the block under it becomes lava.** RCON
+  `execute at George run setblock ~ ~-1 ~ lava` left George at y=63.0 on top of the lava with no
+  damage — Mineflayer's client-side physics kept him "on ground". Induce contact with
+  `setblock ~ ~ ~ lava` (the voxel his feet are in). And lava placed into a river turns to
+  obsidian around him: the resulting `damaged` events are suffocation, correctly attributed to the
+  solid block he is inside — which is why contact attribution prefers a solid occupied voxel.
 - **`bot.entity.isInWater` / `isInLava` are untyped.** Mineflayer's physics plugin sets them; the
   `prismarine-entity` typings do not declare them. `src/mc/perception.ts` casts; do not "fix" the
   cast by importing internals.

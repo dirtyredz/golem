@@ -51,6 +51,8 @@ export type {
   StatReading,
   TeachingId,
 } from "./ids.js";
+export type { NavigationCosts, NavigationPenalty } from "./navigation.js";
+export { EMPTY_NAVIGATION_COSTS } from "./navigation.js";
 export type {
   BlockObservation,
   CombineSurface,

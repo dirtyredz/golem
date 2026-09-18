@@ -5,28 +5,30 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 
 ## Clean-room and adapter
 
-| Capability                                                                    | Status                                                 | Phase |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------ | ----- |
-| Game-agnostic observation/action contract (`src/adapter/`, `docs/ADAPTER.md`) | in progress — types + Mineflayer impl of the P0 subset | P0    |
-| Capability negotiation (`CapabilityDeclaration`)                              | done — declared by `src/mc/capabilities.ts`            | P0    |
-| Label-stripping relabeling table (opaque entity/block/item IDs, persisted)    | done — `src/adapter/label-table.ts`, per-world, tested | P0    |
-| String-channel filtering (chat, death messages, toasts, biomes, recipes)      | proposed                                               | P1    |
-| Structured in-game teaching channel (`teaching.ts`), text capability-gated    | in progress — types defined                            | P1    |
-| Planner LLM client with no external-knowledge tools (code-level invariant)    | proposed                                               | P2    |
-| Un-relabel restricted to `probe/` and `watch/` (lint-enforced)                | done — `.oxlintrc.json` override                       | P0    |
+| Capability                                                                     | Status                                                                                                               | Phase |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- | ----- |
+| Game-agnostic observation/action contract (`src/adapter/`, `docs/ADAPTER.md`)  | in progress — types + Mineflayer impl of the P0 subset                                                               | P0    |
+| Capability negotiation (`CapabilityDeclaration`)                               | done — declared by `src/mc/capabilities.ts`                                                                          | P0    |
+| Label-stripping relabeling table (opaque entity/block/item IDs, persisted)     | done — `src/adapter/label-table.ts`, per-world, tested                                                               | P0    |
+| String-channel filtering (chat, death messages, toasts, biomes, recipes)       | done — structural audit of every event/snapshot (`src/mc/string-filter.ts`); `relabelText` ready for `teaching.text` | P1    |
+| Navigation cost push (`setNavigationCosts`): learned hazards → body pathfinder | done — `src/adapter/navigation.ts`, ADR-020                                                                          | P1    |
+| Structured in-game teaching channel (`teaching.ts`), text capability-gated     | in progress — types defined                                                                                          | P1    |
+| Planner LLM client with no external-knowledge tools (code-level invariant)     | proposed                                                                                                             | P2    |
+| Un-relabel restricted to `probe/` and `watch/` (lint-enforced)                 | done — `.oxlintrc.json` override                                                                                     | P0    |
 
 ## Minecraft body (`src/mc/`)
 
-| Capability                                                                                     | Status                                                                  | Phase |
-| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----- |
-| Connect / reconnect to a Java Edition server at a pinned version (1.21.4, ADR-019)             | done — `session.ts`; connect + respawn verified live, reconnect not yet | P0    |
-| Respawn handling (auto-respawn, `died` / `respawned` events)                                   | done — `session.ts` + `events.ts`                                       | P0    |
-| Bounded relabeled `observe()` snapshot + `inspect()`                                           | done — `observe.ts` / `perception.ts`; teaching + containers P1         | P0    |
-| `navigate` via mineflayer-pathfinder (A\*), plus `move` / `look` / `wait` / `stop` / `respawn` | done — `actions.ts`, locomotion only; hazard cost table P1              | P0    |
-| Push events: `damaged`, `stat_changed`, `entity_appeared/left`, `block_changed`, `session`     | done — `events.ts`                                                      | P0    |
-| `attack` via mineflayer-pvp; ranged `attack` via minecrafthawkeye                              | proposed — plugins load; not dispatched                                 | P1    |
-| `break` / `place` / `interact` / inventory primitives, containers, `combine`                   | proposed — resolve `failed/unsupported`                                 | P1    |
-| Documented instinct list (hand-coded hazards the agent is spared) — empty                      | done — `src/mc/README.md`                                               | P0    |
+| Capability                                                                                                                                              | Status                                                                              | Phase |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ----- |
+| Connect / reconnect to a Java Edition server at a pinned version (1.21.4, ADR-019)                                                                      | done — `session.ts`; connect + respawn verified live, reconnect not yet             | P0    |
+| Respawn handling (auto-respawn, `died` / `respawned` events)                                                                                            | done — `session.ts` + `events.ts`                                                   | P0    |
+| Bounded relabeled `observe()` snapshot + `inspect()`                                                                                                    | done — `observe.ts` / `perception.ts`; teaching + containers P1                     | P0    |
+| `navigate` via mineflayer-pathfinder (A\*), plus `move` / `look` / `wait` / `stop` / `respawn`                                                          | done — `actions/dispatcher.ts`; hazard cost table applied (`actions/navigation.ts`) | P0    |
+| Push events: `damaged` (entity / contact-block / unattributed), `stat_changed`, `entity_appeared/left`, `block_changed`, `inventory_changed`, `session` | done — `events.ts`; `damage_event` off-by-one fixed in P1                           | P0    |
+| `attack` via mineflayer-pvp; ranged `attack` via minecrafthawkeye                                                                                       | done — `actions/combat.ts`; both verified live on 1.21.4                            | P1    |
+| `break` / `place` / `interact` / `use_held` / `select`                                                                                                  | done — `actions/manipulate.ts`; verified live                                       | P1    |
+| Containers, `combine`, `equip` / `drop` / `transfer` / `collect` / `close`                                                                              | proposed — resolve `failed/unsupported`                                             | P2    |
+| Documented instinct list (hand-coded hazards the agent is spared) — empty                                                                               | done — `src/mc/README.md`; pathfinder/pvp default lava-avoid cleared                | P0    |
 
 ## Watching (`src/watch/`)
 
@@ -59,14 +61,16 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 
 ## Reflex (`src/reflex/`)
 
-| Capability                                                                                    | Status   | Phase |
-| --------------------------------------------------------------------------------------------- | -------- | ----- |
-| Flee-under-damage rule (reacts to `damaged`; fatal-stat anchor learned, ADR-017)              | proposed | P1    |
-| Avoid-radius from entities tagged hostile                                                     | proposed | P1    |
-| Engage / retreat decision                                                                     | proposed | P1    |
-| Hard invariants: never path through `lethal-contact` blocks; never remove the block underfoot | proposed | P1    |
-| Learned hazard tags pushed into the pathfinder cost table                                     | proposed | P1    |
-| Typed param schema (`reflex/params.ts`)                                                       | proposed | P1    |
+| Capability                                                                                    | Status                                                                  | Phase |
+| --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----- |
+| Flee-under-damage rule (reacts to `damaged`; fatal-stat anchor learned, ADR-017)              | done — `rules/flee-under-damage.ts`; fired live on RCON damage and lava | P1    |
+| Flee-low-vital (the learned refinement once the mortality anchor is confident)                | done — `rules/flee-low-vital.ts`; unit tested, not yet seen live        | P1    |
+| Avoid-radius from entity types tagged `threat`                                                | done — `rules/avoid-radius.ts`; kited a zombie live                     | P1    |
+| Engage / retreat decision                                                                     | done — `rules/engage-retreat.ts`; killed a zombie live                  | P1    |
+| Hard invariants: never path through `lethal-contact` blocks; never remove the block underfoot | done — `invariants/`, unit tested; guard decorator over the adapter     | P1    |
+| Learned hazard tags pushed into the pathfinder cost table                                     | done — lava → harmful → lethal → impassable, live (ADR-020)             | P1    |
+| Typed param schema (`reflex/params.ts`)                                                       | done — 15 knobs with bounds/steps; `ReflexParamStore`; tested           | P1    |
+| Intent arbitration (priority + hold) and preempt dispatch (`reflex-layer.ts`)                 | done — ADR-021                                                          | P1    |
 
 ## Skills and planner
 
@@ -82,12 +86,14 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 
 ## Memory (`src/memory/`)
 
-| Capability                                              | Status   | Phase |
-| ------------------------------------------------------- | -------- | ----- |
-| Append-only episodic outcome log on disk                | proposed | P2    |
-| Semantic lessons store + hazard/affordance tags         | proposed | P2    |
-| Top-K retrieval (keyword first; vector later)           | proposed | P2    |
-| Compaction: discard raw events after they are distilled | proposed | P4    |
+| Capability                                                                                                 | Status                                                         | Phase |
+| ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ----- |
+| Append-only episodic outcome log on disk                                                                   | proposed                                                       | P2    |
+| Hazard / threat tag store with evidence, persisted per world (`tags.ts`, `hazard-learning.ts`, `store.ts`) | done — P1                                                      | P1    |
+| Mortality learner — the fatal-stat anchor from `statsAtDeath` (`mortality.ts`, ADR-017)                    | done — anchor appeared live after two deaths (confidence 0.67) | P1    |
+| Semantic lessons store                                                                                     | proposed                                                       | P2    |
+| Top-K retrieval (keyword first; vector later)                                                              | proposed                                                       | P2    |
+| Compaction: discard raw events after they are distilled                                                    | proposed                                                       | P4    |
 
 ## Learning loop (`src/learning/`)
 

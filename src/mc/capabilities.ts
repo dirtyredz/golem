@@ -1,7 +1,7 @@
 /**
- * What the Minecraft body declares it can do — only what is actually implemented (P0 subset). An
- * action absent from `actions` still resolves through `act()` with `failed / unsupported`; it is
- * just not advertised.
+ * What the Minecraft body declares it can do — only what is actually implemented. An action
+ * absent from `actions` still resolves through `act()` with `failed / unsupported`; it is just
+ * not advertised.
  *
  * Stats are opaque `stat_N` with bounds only; nothing here says which one is life (ADR-017).
  * `teaching.text` is off: this is the calibration rig (docs/GOTCHAS.md).
@@ -16,21 +16,29 @@ import type { LabelMinter } from "../adapter/labels.js";
 import { OBSERVATION_LIMITS } from "./observe.js";
 import { EQUIPMENT_SLOTS, INVENTORY_CAPACITY, VITALS, equipSlotId, statId } from "./perception.js";
 
-export const P0_ACTIONS: readonly ActionKind[] = [
+/** P0 locomotion + P1 combat and manipulation. Still unsupported: the container / combine set. */
+export const SUPPORTED_ACTIONS: readonly ActionKind[] = [
   "navigate",
   "move",
   "look",
   "wait",
   "stop",
   "respawn",
+  "attack",
+  "break",
+  "place",
+  "interact",
+  "use_held",
+  "select",
 ];
 
-export const P0_EVENTS: readonly EventKind[] = [
+export const SUPPORTED_EVENTS: readonly EventKind[] = [
   "damaged",
   "stat_changed",
   "entity_appeared",
   "entity_left",
   "block_changed",
+  "inventory_changed",
   "action_result",
   "died",
   "respawned",
@@ -43,8 +51,8 @@ export function declareCapabilities(labels: LabelMinter): CapabilityDeclaration 
   return {
     contractVersion: 1,
     sessionId: randomUUID(),
-    actions: P0_ACTIONS,
-    events: P0_EVENTS,
+    actions: SUPPORTED_ACTIONS,
+    events: SUPPORTED_EVENTS,
     observation: {
       defaultVolume: OBSERVATION_LIMITS.defaultVolume,
       maxVolume: OBSERVATION_LIMITS.maxVolume,

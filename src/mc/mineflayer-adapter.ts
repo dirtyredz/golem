@@ -22,8 +22,10 @@ import type { EventListener, Unsubscribe } from "../adapter/events.js";
 import type { AdapterBundle, GroundTruthView } from "../adapter/groundtruth.js";
 import { openLabelTable, type LabelTable } from "../adapter/label-table.js";
 import type { LabelMinter } from "../adapter/labels.js";
+import type { NavigationCosts } from "../adapter/navigation.js";
 import type { Inspection, ObservationQuery, Snapshot } from "../adapter/observation.js";
-import { ActionDispatcher } from "./actions.js";
+import { ActionDispatcher } from "./actions/dispatcher.js";
+import { NavigationTable, type ResolveBlockKey } from "./actions/navigation.js";
 import { declareCapabilities } from "./capabilities.js";
 import { loadMcConfig, type McConfig } from "./config.js";
 import { EventBridge } from "./events.js";
@@ -37,6 +39,7 @@ import {
   readVitals,
 } from "./perception.js";
 import { BotSession } from "./session.js";
+import { findRawStrings } from "./string-filter.js";
 import { deriveWorldId, type WorldIdentity } from "./world-id.js";
 
 export type Logger = (line: string) => void;
@@ -77,15 +80,19 @@ export class MineflayerAdapter implements GameAdapter {
   readonly capabilities: CapabilityDeclaration;
   private readonly events: EventBridge;
   private readonly dispatcher: ActionDispatcher;
+  private readonly navigation: NavigationTable;
+  private readonly reportedLeaks = new Set<string>();
   private handles = new EntityHandles();
 
   constructor(
     private readonly session: BotSession,
     private readonly labels: LabelMinter,
-    log: Logger,
+    resolveBlockKey: ResolveBlockKey,
+    private readonly log: Logger,
   ) {
     this.capabilities = declareCapabilities(labels);
     this.events = new EventBridge(() => labels, log);
+    this.navigation = new NavigationTable(resolveBlockKey, log);
     this.dispatcher = new ActionDispatcher({
       bot: () => session.bot,
       isAlive: () => session.isAlive(),
@@ -124,6 +131,7 @@ export class MineflayerAdapter implements GameAdapter {
   /** Bind to a (re)connected bot. The factory calls this once the world's label table is open. */
   attachBot(bot: Bot): void {
     this.handles = new EntityHandles();
+    this.navigation.attach(bot);
     this.events.attach(bot, this.handles);
     this.events.emit({ kind: "session", tick: this.events.tick, state: "connected" });
   }
@@ -136,7 +144,13 @@ export class MineflayerAdapter implements GameAdapter {
 
   observe(query?: ObservationQuery): Promise<Snapshot> {
     try {
-      return Promise.resolve(buildSnapshot(this.context(), query));
+      const snapshot = buildSnapshot(this.context(), query);
+      for (const leak of findRawStrings(snapshot)) {
+        if (this.reportedLeaks.has(leak)) continue;
+        this.reportedLeaks.add(leak);
+        this.log(`STRING LEAK in snapshot: ${leak}`);
+      }
+      return Promise.resolve(snapshot);
     } catch (error) {
       return Promise.reject(error);
     }
@@ -189,6 +203,10 @@ export class MineflayerAdapter implements GameAdapter {
     return this.events.subscribe(listener);
   }
 
+  setNavigationCosts(costs: NavigationCosts): void {
+    this.navigation.set(costs);
+  }
+
   isAlive(): boolean {
     return this.session.isAlive();
   }
@@ -218,6 +236,11 @@ export async function createMineflayerBundle(
   };
   const labels = new ForwardingMinter(currentTable);
   const groundTruth = new ForwardingGroundTruth(currentTable);
+  // The body minted every block id, so it may read them back — for the cost table only.
+  const resolveBlockKey: ResolveBlockKey = (id) => {
+    const real = currentTable().view.resolve(id);
+    return real?.kind === "block" ? real.key : undefined;
+  };
 
   const openTableFor = async (world: WorldIdentity): Promise<void> => {
     const worldId = deriveWorldId(config, world);
@@ -253,7 +276,7 @@ export async function createMineflayerBundle(
   session.on("bot", (bot, world) => {
     void openTableFor(world)
       .then(() => {
-        adapter ??= new MineflayerAdapter(session, labels, log);
+        adapter ??= new MineflayerAdapter(session, labels, resolveBlockKey, log);
         adapter.attachBot(bot);
         for (const listener of botListeners) {
           try {

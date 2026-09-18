@@ -1,19 +1,26 @@
 /**
  * golem — composition root. Wires the modules together and nothing else.
  *
- * P0 wiring: env → runner (shutdown seam, control endpoint, signals) → the Minecraft body
- * (`agent` face down the stack, `groundTruth` + body hook only to watch) → the P0 stand-in walk.
- * The planner, skills, reflex, and learning layers plug in here as their phases land.
+ * P1 wiring: env → runner (shutdown seam, control endpoint, signals) → the Minecraft body
+ * (`agent` face down the stack, `groundTruth` + body hook only to watch) → memory (tags,
+ * mortality; per world) → the invariant guard over the agent → the reflex layer → the P0 stand-in
+ * walk. Everything above the body receives the GUARDED adapter. The planner, skills, and learning
+ * layers plug in here as their phases land.
  */
 
 import { createMineflayerBundle } from "./mc/mineflayer-adapter.js";
+import { loadMcConfig } from "./mc/config.js";
+import { openMemoryStore } from "./memory/store.js";
+import { guardAdapter } from "./reflex/invariants/guard.js";
+import { ReflexParamStore } from "./reflex/params.js";
+import { startReflexLayer } from "./reflex/reflex-layer.js";
 import { loadRunnerConfig, startControlEndpoint } from "./runner/control.js";
 import { runP0Walk } from "./runner/p0-walk.js";
 import { ShutdownRegistry } from "./runner/shutdown.js";
 import { installSignalHandlers } from "./runner/signals.js";
 import { startViewport } from "./watch/viewport.js";
 
-const LABEL_FLUSH_INTERVAL_MS = 30_000;
+const FLUSH_INTERVAL_MS = 30_000;
 
 try {
   process.loadEnvFile(".env");
@@ -41,16 +48,28 @@ async function main(): Promise<void> {
   });
   shutdown.register("control endpoint", () => control.close());
 
-  const bundle = await createMineflayerBundle({ log: tagged("[mc]") });
+  const config = loadMcConfig();
+  const bundle = await createMineflayerBundle({ config, log: tagged("[mc]") });
   // LIFO: the flush registered last runs first, before the link is released.
   shutdown.register("adapter close", () => bundle.agent.close());
   shutdown.register("label table flush", () => bundle.labels.persist());
+
+  // Memory is per world, like the label table: the world id is a hash, never a name.
+  const memory = await openMemoryStore({
+    dataDir: config.dataDir,
+    worldId: bundle.labels.worldId,
+    stats: bundle.agent.capabilities.stats,
+  });
+  shutdown.register("memory flush", () => memory.persist());
   const flushTimer = setInterval(() => {
     void bundle.labels
       .persist()
       .catch((error: unknown) => log(`label flush failed: ${(error as Error).message}`));
-  }, LABEL_FLUSH_INTERVAL_MS);
-  shutdown.register("label flush timer", () => clearInterval(flushTimer));
+    void memory
+      .persist()
+      .catch((error: unknown) => log(`memory flush failed: ${(error as Error).message}`));
+  }, FLUSH_INTERVAL_MS);
+  shutdown.register("flush timer", () => clearInterval(flushTimer));
 
   const viewport = startViewport({
     body: bundle.body,
@@ -60,7 +79,19 @@ async function main(): Promise<void> {
   });
   shutdown.register("viewport", () => viewport.close());
 
-  const stopWalk = runP0Walk(bundle.agent, tagged("[p0]"));
+  // Nothing above the body gets the raw adapter: the invariants sit directly on top of it.
+  const agent = guardAdapter(bundle.agent, memory.tags);
+  const params = new ReflexParamStore();
+  const reflex = startReflexLayer({
+    agent,
+    params,
+    tags: memory.tags,
+    mortality: memory.mortality,
+    log: tagged("[reflex]"),
+  });
+  shutdown.register("reflex layer", () => reflex.stop());
+
+  const stopWalk = runP0Walk(agent, tagged("[p0]"));
   shutdown.register("p0 walk", stopWalk);
 
   log(`George is up; viewport ${viewport.url}; stop with \`npm run stop\``);

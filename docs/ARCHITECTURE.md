@@ -42,7 +42,10 @@ agent must never see anything its priors can grab. The adapter presents the worl
   across sessions and deaths (so lessons keep meaning) but carries no ordering or naming hint.
 - Every string channel is filtered: entity/block/item names, display names, chat, death messages,
   advancement toasts, sounds, biome names, enchantment names. Numbers that a human player sees
-  (health, hunger, durability, coordinates, light level, time of day) pass through.
+  (health, hunger, durability, coordinates, light level, time of day) pass through. Enforced
+  structurally rather than by a list: every event and snapshot is audited on the way out
+  (`src/mc/string-filter.ts`) and any string that is not an opaque id, a handle, or a word of the
+  contract's own vocabulary is a leak.
 - Only the privileged human/QA consumers may resolve an opaque ID back to a real name: `src/probe/`
   (offline scoring against ground truth), `src/watch/` (the human's view), and `src/dashboard/` (the
   human window that frames it; §8). The planner, skills, reflex layer, and memory never can; there is
@@ -137,10 +140,18 @@ below it, and each is invoked only when the one below cannot handle the situatio
   QA signal (see `docs/GOTCHAS.md`). Navigation itself is `adapter.goto` — A\* in `src/mc/` via
   `mineflayer-pathfinder`; the LLM never plans routes.
 - **Hazard tags are learned, not hard-coded.** "Never path into lava" is expressed as "never path
-  into a block class tagged `lethal-contact`", and `block_142` earns that tag from the first damage
-  event it causes. The tag lives in memory, survives death, and is pushed into the pathfinder's
-  movement-cost table so avoidance is reflex-speed from then on. This is what lets the invariant be
-  both game-agnostic and honest: the agent had to discover that lava kills.
+  into a block class tagged `lethal-contact`", and `block_142` earns that tag from its own damage
+  events: a hit attributed to a block in contact → `harmful-contact` (a path penalty); a death
+  attributed to a block that had already hurt the agent → `lethal-contact` (impassable). The tag
+  lives in memory, survives death, and is pushed into the body through
+  `adapter.setNavigationCosts()` into the pathfinder's movement-cost table, so avoidance is
+  reflex-speed from then on and applies to every route whoever asked for it (ADR-020). This is
+  what lets the invariant be both game-agnostic and honest: the agent had to discover that lava
+  kills — the pathfinder's own built-in lava avoidance is cleared for exactly that reason.
+- **Enforcement is a decorator.** Everything above the body receives a guarded `GameAdapter`
+  (`reflex/invariants/guard.ts`) that refuses a `break` underfoot or a `navigate` into a lethal
+  voxel before it reaches the game. Rules return INTENTS (request + priority + hold); the layer
+  arbitrates and dispatches the winner with `preempt` (ADR-021).
 - Two kinds of content, deliberately separated:
   - **Params** (`reflex/params.ts`): numbers in a typed schema — flee threshold, avoid radius,
     hazard path-cost penalty, jump-vs-around bias. Mutable at runtime by the optimizer and the

@@ -19,6 +19,7 @@ import type { CapabilityDeclaration } from "./capabilities.js";
 import type { EventListener, Unsubscribe } from "./events.js";
 import type { Vec3 } from "./geometry.js";
 import type { EntityHandle } from "./ids.js";
+import type { NavigationCosts } from "./navigation.js";
 import type { Inspection, ObservationQuery, Snapshot } from "./observation.js";
 
 export type InspectTarget =
@@ -45,6 +46,13 @@ export interface GameAdapter {
 
   /** Push stream of transitions. Listeners must be fast; do not await inside one. */
   subscribe(listener: EventListener): Unsubscribe;
+
+  /**
+   * Replace the body's navigation cost table. Honoured by every subsequent `navigate` (and by any
+   * pursuit the body does on the agent's behalf), regardless of who issues the action. This is how
+   * a learned hazard tag becomes reflex-speed avoidance (`navigation.ts`).
+   */
+  setNavigationCosts(costs: NavigationCosts): void;
 
   /** Whether a body currently exists to act with (false between death and respawn). */
   isAlive(): boolean;
