@@ -3,14 +3,90 @@
 Format: context → decision → rationale → rejected alternatives. All are **proposed** as of
 2026-09-18; none has been exercised by running code yet.
 
+## ADR-017 — Mortality is discovered, not declared — no life stat is given
+
+- **Context:** ADR-016 fork 6 kept one thing on the "given" side of the framing/answers boundary:
+  which `stat_N` is `life` (marked with a `life: true` flag on the stat declaration). The argument
+  was that survival is motivation, and a player reads their health bar off the screen in the first
+  minute. On review that argument does not hold: a real first-time player is **not** told which bar
+  is fatal — they learn it by taking damage and dying. Handing the agent a `life` flag hands it an
+  answer the benchmark should be measuring.
+- **Decision:** Remove the notion of a pre-declared life stat entirely. `StatDeclaration` carries
+  only opaque `id`, `min`, `max` — no field names or implies which stat ends the body. The agent
+  **discovers mortality by dying**: it correlates, from its `died` / `respawned` events (the `died`
+  event carries `statsAtDeath`), which `stat_N` depleting predicts death, and stores that as a
+  learned lesson (`src/memory/`) fed to the reflex/optimizer. Damage remains perceivable from day
+  one via the `damaged` event (see the reflex reframe in ADR-015 and `src/reflex/README.md`), so the
+  agent is not blind to harm before it learns what is fatal — it just does not know which vital is
+  the fatal one until it has died a few times.
+- **Rationale:** It keeps the probe honest — "does the game teach the player what will kill them, and
+  how fast do they learn it?" is exactly the naive-player QA signal the project exists to produce
+  (ADR-014). It is consistent with discoverability as the measured output (ADR-014) and with the
+  framing-vs-answers boundary (ADR-012): controls, the objective, and generic damage-reaction stay on
+  the fair "framing" side; "which stat is life" moves to the "answers" side, discovered in-game, not
+  given. It transfers to EvilEye unchanged, where no stat is labelled anyway. Accepted cost: more
+  deaths in early runs before the anchor is learned — itself a measurement, not a defect.
+- **Rejected:** keeping the `life: true` flag (what ADR-016 fork 6 had) — hands the agent the one
+  answer the survival probe should measure and removes a discovery the benchmark exists to observe;
+  telling the agent "avoid the stat that goes down when you take damage" out-of-band — an out-of-band
+  mechanic hint, forbidden by ADR-012. See ADR-012 (boundary), ADR-014 (discoverability), ADR-016
+  (fork 6, now amended).
+
+## ADR-016 — The adapter contract: shape, relabeling scheme, and the privileged channel
+
+- **Context:** ADR-010/011/012 name the adapter as the clean-room boundary and the EvilEye
+  transfer spec. The types now exist (`src/adapter/`, see `docs/ADAPTER.md`); six forks had to be
+  settled to write them.
+- **Decisions:**
+  1. **Opaque ids are minted on first sight from a seeded shuffle**, keyed by `(kind, canonical
+key)`, persisted append-only per world. Rejected: a dense first-seen counter (leaks
+     commonality — `block_1` would be the ground you spawn on); pre-shuffling a full type registry
+     up front (needs a registry EvilEye cannot supply; the shuffle gives the same non-leak without
+     it).
+  2. **Observation is pull + push.** `observe()` returns a bounded snapshot on demand; `subscribe()`
+     pushes transitions for the reflex layer. Bound: axis-aligned local volume, exposed-face
+     blocks only, nearest-first caps, truncation flags echoed back. Rejected: push-only (the
+     planner would have to keep state — violates "the world is its own memory"); pull-only (a
+     damage event polled at planner cadence is far too slow for reflexes); a sphere (no cheaper,
+     harder to chunk on the engine side).
+  3. **Teaching content is structured, text is capability-gated.** `milestone` / `pattern` /
+     `structure` / `demonstration` / `hint` over opaque refs; free text only under
+     `teaching.text`, off on the calibration rig, on for EvilEye. Rejected: always passing
+     relabeled text (recognisable phrasing leaks priors on Minecraft); never passing text (kills
+     the ability to test text hints on a game that has no priors).
+  4. **The ground-truth channel is a separate interface, isolated three ways** — unreachable from
+     `GameAdapter`, excluded from the agent-facing barrel, and a lint error in the agent layers.
+     Implementations return `{ agent, groundTruth }` and the composition root splits them. Rejected:
+     a `resolve()` method on the adapter behind a "probe only" comment (a convention, not a
+     structure); a separate process for probe/watch (correct but heavy for what is an import rule).
+  5. **Action granularity is one level above raw input**, with `navigate` as a single
+     deterministic call and `move` as the raw-controls escape hatch; results are observed effects
+     with a fixed failure vocabulary. Rejected: raw-input-only (the LLM would steer, ADR-005);
+     task-level actions like "gather N of X" (that is a skill — it belongs in `data/skills/`, not
+     the contract).
+  6. **Capabilities are a data declaration** (`actions[]`, `events[]`, limits, stats as opaque
+     `stat_N` with bounds only, `teaching`, `respawn`, `tickRate`) queried at runtime. Rejected:
+     per-game interface variants (`MinecraftAdapter extends GameAdapter`) — the layers above would
+     branch on the game, which is the leak the contract exists to prevent.
+- **Amended by ADR-017:** fork 6 originally marked one stat with a `life: true` flag ("also given,
+  deliberately: which stat is life"). That flag was **removed** by owner ruling — mortality is
+  discovered, not declared. Stats are now fully opaque; nothing in the declaration says which one is
+  fatal. Everything about stats, including which is life, is learned. See ADR-017.
+- **Rationale:** each choice keeps the surface implementable by an in-engine harness over a socket
+  (plain JSON data, no Mineflayer-only assumption) while making the leak paths fail at lint time.
+
 ## ADR-015 — Goals are generated, not given — an intrinsic drive stack
 
 - **Context:** A clean room has no quest list and no scripted objectives (that would be external
   game knowledge, ADR-009/ADR-010). Something still has to make the agent want to do anything, or it
   stands still and discovers nothing.
-- **Decision:** Goals come bottom-up from a drive stack: (a) hardcoded low-level survival appetites
-  (a health-stat falling → restore it), presented relabeled, never as "hunger"; (b) a
-  curiosity/novelty drive — intrinsic utility for encountering new entities, items, or
+- **Decision:** Goals come bottom-up from a drive stack: (a) a hardcoded low-level survival appetite
+  stated **generically** — avoid the `died` outcome and avoid negative state changes (react to
+  `damaged` events and death), **not** "keep the health stat up," because the agent is not told which
+  stat is life (ADR-017); "keep `stat_X` up" is a **learned refinement** the agent adds once it has
+  discovered, by dying, which vital predicts death. The appetite is a motivation to not-die, never a
+  labelled "hunger" or "health"; (b) a curiosity/novelty drive — intrinsic utility for encountering
+  new entities, items, or
   state-transitions, which is what makes it explore at all; (c) an LLM-authored capability-expansion
   curriculum — the planner proposes the next goal that is novel-but-achievable given current
   inventory and skills (Voyager-style self-curriculum); (d) an optional owner objective at the top

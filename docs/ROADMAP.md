@@ -1,8 +1,11 @@
 # ROADMAP — phased plan
 
 Each phase ends with something a human can watch. Minecraft phases (P0–P5) build and calibrate the
-agent; P6 is the transfer to EvilEye and is deliberately last. Status as of 2026-09-18: proposal
-and scaffold only; no phase started.
+agent; P6 is the transfer to EvilEye and is deliberately last. P7 is the observability dashboard — a
+cross-cutting reader that accretes as its data sources land (viewport with `watch/` at P0, panels as
+P2/P3/P5 emit) and is drawn together once the emissions are real; it is numbered after P6 only to
+keep the EvilEye milestone's number stable, not because it depends on the transfer. Status as of
+2026-09-18: proposal and scaffold only; no phase started.
 
 ## P0 — Body, adapter skeleton, watch
 
@@ -15,8 +18,9 @@ and scaffold only; no phase started.
 
 ## P1 — Reflex layer and survival invariants
 
-- `src/reflex/`: params schema; flee-at-health, avoid-radius, engage/retreat; the two hard
-  invariants (`lethal-contact` blocks impassable, never remove the block underfoot).
+- `src/reflex/`: params schema; flee-under-damage, avoid-radius, engage/retreat; the two hard
+  invariants (`lethal-contact` blocks impassable, never remove the block underfoot). The fatal-stat
+  anchor is learned, not declared (ADR-017), so early reflex runs flee on damage alone.
 - `src/mc/`: `attack` (pvp), `aim` (hawkeye), `dig` / `place` / `use`, full string-channel
   filtering in the adapter.
 - `src/memory/` (minimal): hazard/affordance tag store so a damage event can tag `block_142`.
@@ -65,3 +69,22 @@ and scaffold only; no phase started.
   adapter.
 - Run as a naive-player QA probe; produce the "where the game is lacking" report.
 - **Done when:** the report surfaces at least one real design issue the owner did not already know.
+
+## P7 — Observability dashboard (`src/dashboard/`)
+
+Cross-cutting; not sequenced strictly after P6. The **viewport panel** ships with `src/watch/` at
+P0. The other three panels fill in as their data sources land: **Decisions** and **token/cost burn**
+need the planner's `decision` records (P2); **reverts** need the ratchet's records (P3); **stats /
+discovery-rate / throughput** need the probe's structured output (P5). This phase is the point where
+the assembled read-only web surface is built — four panels over the episodic outcome log, ratchet
+state, and probe output, with the dual opaque-vs-ground-truth view — once those emissions exist.
+
+- `src/dashboard/`: a read-only surface (one file per panel + the ground-truth join) that reads the
+  outcome log / ratchet / probe output and embeds the `watch/` viewport. No new record format; if a
+  panel needs a datum the log lacks, the owning module emits it first (`docs/BACKLOG.md`).
+- **Prerequisite:** the emissions listed in `docs/BACKLOG.md` (planner token/cost accounting,
+  machine-readable discovery + throughput, and the outcome-log record schemas) must exist first.
+- **Framework:** deferred, a build-phase decision (see `docs/BACKLOG.md`). Design-only for now.
+- **Done when:** a human can open one page and, at a glance, watch the bot, read its last N decisions
+  with the "why", see its vitals / cost / discovery-rate over time, and read each panel with both the
+  opaque IDs and the real names shown side by side.

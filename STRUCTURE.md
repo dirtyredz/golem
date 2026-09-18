@@ -18,24 +18,25 @@ where the same agent runs as a "where is the game lacking?" QA probe.
 Calls go **down** the stack (planner → skills → reflex → adapter → game); feedback (events,
 outcomes, failures) flows **up**. Everything above the adapter is game-agnostic by construction.
 
-| Layer            | Folder                                                | Responsibility                                                                                                                                                                                                                                                                | Speed / cost                   |
-| ---------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| 1. Planner       | `src/planner/`                                        | Decide goals, author/repair skills, reflect on failures. Assembles a bounded-context prompt each call. The **only** module with an LLM client; it has no web, filesystem, or decompile tools.                                                                                 | Rare, event-driven, LLM tokens |
-| 2. Skill library | `src/skills/` (runtime) and `data/skills/` (authored) | Reusable JS code the planner writes **against the adapter API**; executed, not reasoned about.                                                                                                                                                                                | Seconds, free                  |
-| 3. Reflex        | `src/reflex/`                                         | Deterministic survival & combat rules over adapter observations (health, damage events, hazard tags, threat scan), driven by tunable numeric params and immutable hard invariants.                                                                                            | Milliseconds, free             |
-| 4. Optimizer     | `src/optimizer/`                                      | Tunes reflex params against a fitness function (bandit / hill-climb / evolutionary). No LLM.                                                                                                                                                                                  | Background, free               |
-| Adapter          | `src/adapter/`                                        | The game-agnostic contract: opaque-ID observations (`entity_7`, `block_142`, `item_289`), primitive actions (`goto`, `attack`, `aim`, `dig`, `place`, `use`), event stream, and the relabeling table. Strips every identifying label before anything above it sees the world. | —                              |
-| Minecraft body   | `src/mc/`                                             | The Mineflayer implementation of the adapter: connection, respawn, world queries, and the pathfinder / pvp / hawkeye wiring that realises `goto` / `attack` / `aim`. The only place Minecraft vocabulary exists.                                                              | —                              |
+| Layer            | Folder                                                | Responsibility                                                                                                                                                                                                                                                                                | Speed / cost                   |
+| ---------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| 1. Planner       | `src/planner/`                                        | Decide goals, author/repair skills, reflect on failures. Assembles a bounded-context prompt each call. The **only** module with an LLM client; it has no web, filesystem, or decompile tools.                                                                                                 | Rare, event-driven, LLM tokens |
+| 2. Skill library | `src/skills/` (runtime) and `data/skills/` (authored) | Reusable JS code the planner writes **against the adapter API**; executed, not reasoned about.                                                                                                                                                                                                | Seconds, free                  |
+| 3. Reflex        | `src/reflex/`                                         | Deterministic survival & combat rules over adapter events (damage events, stat changes, hazard tags, threat scan) — flee reacts to damage, not a known health bar (mortality is learned, ADR-017); driven by tunable numeric params and immutable hard invariants.                            | Milliseconds, free             |
+| 4. Optimizer     | `src/optimizer/`                                      | Tunes reflex params against a fitness function (bandit / hill-climb / evolutionary). No LLM.                                                                                                                                                                                                  | Background, free               |
+| Adapter          | `src/adapter/`                                        | The game-agnostic contract (`GameAdapter`): bounded pull snapshot + push events over opaque ids, the action vocabulary (`navigate`, `break`, `place`, `interact`, `attack`, `combine`, …), capability declaration, and the relabeling table. **Contract types exist; see `docs/ADAPTER.md`.** | —                              |
+| Minecraft body   | `src/mc/`                                             | The Mineflayer implementation of the adapter: connection, respawn, world queries, and the pathfinder / pvp / hawkeye wiring behind `navigate` / `attack`. The only place Minecraft vocabulary exists. Today: `mineflayer-adapter.ts` signature stub.                                          | —                              |
 
 Cross-cutting support modules:
 
-| Folder          | Responsibility                                                                                                                                                                                                                                 |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/memory/`   | External memory: episodic outcome log (append-only, on disk), semantic lessons (distilled by reflection), learned hazard/affordance tags, top-K retrieval. Never loaded wholesale into a prompt.                                               |
-| `src/learning/` | The ratchet: last-good vs. candidate versions of mutable skills/params, revert-on-regression, death-spiral guard. Lives outside the avatar; survives death.                                                                                    |
-| `src/probe/`    | What the project produces: discovery-rate scoring of learned lessons against Minecraft ground truth (calibration), and the learnability / game-feel QA report (dead-ends, missing feedback, difficulty spikes, exploits, "couldn't progress"). |
-| `src/watch/`    | prismarine-viewer web server so a human can peek at the bot. Never blocks the agent loop.                                                                                                                                                      |
-| `src/index.ts`  | Composition root: wires the modules together and starts the loop. Placeholder today.                                                                                                                                                           |
+| Folder           | Responsibility                                                                                                                                                                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/memory/`    | External memory: episodic outcome log (append-only, on disk), semantic lessons (distilled by reflection), learned hazard/affordance tags, top-K retrieval. Never loaded wholesale into a prompt.                                                              |
+| `src/learning/`  | The ratchet: last-good vs. candidate versions of mutable skills/params, revert-on-regression, death-spiral guard. Lives outside the avatar; survives death.                                                                                                   |
+| `src/probe/`     | What the project produces: discovery-rate scoring of learned lessons against Minecraft ground truth (calibration), and the learnability / game-feel QA report (dead-ends, missing feedback, difficulty spikes, exploits, "couldn't progress").                |
+| `src/watch/`     | prismarine-viewer web server so a human can peek at the bot. Never blocks the agent loop.                                                                                                                                                                     |
+| `src/dashboard/` | The human window: a read-only web surface (viewport + stats + decisions + logs) over the agent's existing emissions. Reads `memory/`, `learning/`, `probe/`, embeds `watch/`, and holds the ground-truth view. Pure reader — nothing depends on it. Proposed. |
+| `src/index.ts`   | Composition root: wires the modules together and starts the loop. Placeholder today.                                                                                                                                                                          |
 
 ## Dependency direction
 
@@ -46,8 +47,9 @@ index.ts
   ├─ reflex ──▶ adapter (events + actions), memory (hazard tags)
   ├─ optimizer ──▶ reflex (params only), memory (fitness inputs)
   ├─ learning ──▶ memory, skills, reflex (candidate/last-good swap)
-  ├─ probe ──▶ memory (lessons), adapter (label table — the ONLY consumer allowed to un-relabel)
+  ├─ probe ──▶ memory (lessons), adapter (label table — un-relabel privileged, with watch + dashboard)
   ├─ watch ──▶ mc (read-only)
+  ├─ dashboard ──▶ memory + learning + probe (read outputs), watch (embed viewport), adapter (ground-truth view)
   └─ adapter ◀── mc (implements the contract)
 ```
 
@@ -55,9 +57,13 @@ Rules that keep the shape honest:
 
 - `mc/` is the only importer of `mineflayer`, `mineflayer-pathfinder`, `mineflayer-pvp`,
   `minecrafthawkeye`. Nothing above the adapter may import them or mention a Minecraft name.
-- `adapter/` owns the relabeling table. Only `probe/` (offline scoring) and `watch/` (the human's
-  view) may resolve an opaque ID back to a real name; the planner, skills, reflex, and memory never
-  can.
+- `adapter/` owns the relabeling table. Only `probe/` (offline scoring), `watch/` (the human's
+  view), and `dashboard/` (the human window that frames the view) may resolve an opaque ID back to a
+  real name; the planner, skills, reflex, and memory never can. Structurally: the agent layers import
+  `src/adapter/index.js` (the barrel) only; the privileged `adapter/groundtruth.ts` and
+  `adapter/labels.ts` are excluded from it and an `.oxlintrc.json` override makes importing them from
+  the agent layers a lint error. `dashboard/` is a privileged consumer, not an agent layer, so it is
+  outside that override (add it there only if it ever gains an agent-facing sub-module).
 - `planner/` is the only importer of the LLM SDK, and it constructs the client with **no tools**
   beyond skill-authoring. No web search, no fetch, no filesystem, no shell. This is a code-level
   invariant, not a prompt instruction.
@@ -87,10 +93,11 @@ Rules that keep the shape honest:
 - `src/optimizer/` — parameter tuning against a fitness function (bandit / hill-climb / evolutionary); no LLM
 - `src/memory/` — episodic outcome log, semantic lessons, learned hazard/affordance tags, top-K retrieval
 - `src/learning/` — the ratchet: last-good/candidate versioning, revert-on-regression, death-spiral guard
-- `src/adapter/` — world-abstraction / label-stripping adapter: the game-agnostic observation+action contract and relabeling table (Mineflayer today, EvilEye harness later)
+- `src/adapter/` — world-abstraction / label-stripping adapter: the game-agnostic observation+action contract and relabeling table (Mineflayer today, EvilEye harness later). One file per face: `ids`, `geometry`, `observation`, `teaching`, `actions`, `events`, `capabilities`, `adapter`, barrel `index`; privileged `labels` (minter) and `groundtruth` (reverse view) outside the barrel
 - `src/mc/` — Mineflayer implementation of the adapter: connection, respawn handling, world queries, pathfinder/pvp/hawkeye wiring
 - `src/probe/` — learnability probe: discovery-rate scoring against ground truth (calibration) and the game-feel / QA report
 - `src/watch/` — prismarine-viewer server for human observation
+- `src/dashboard/` — read-only observability web surface (viewport + stats + decisions + logs) over the agent's existing emissions; reads memory/learning/probe outputs, embeds the watch viewport, holds the ground-truth view; privileged un-relabel consumer, nothing depends on it
 - `data/skills/` — LLM-authored skills (generated code against the adapter API, version-controlled, one file per skill)
 
 `src/index.ts` is the composition root. `data/runtime/` (outcome logs, param history, the
@@ -98,7 +105,8 @@ relabeling table) is git-ignored runtime state, not code.
 
 ## Structural debt
 
-None yet — nothing is built. Watch for these as the phases land (see `docs/ROADMAP.md`):
+None yet — only the adapter contract types exist. Watch for these as the phases land (see
+`docs/ROADMAP.md`):
 
 - `reflex/` is the module most likely to accrete (every "the bot died because…" fix wants to land
   there). Keep rules one-per-file under `reflex/rules/` and invariants under `reflex/invariants/`.
@@ -106,3 +114,8 @@ None yet — nothing is built. Watch for these as the phases land (see `docs/ROA
   adapter boundary is the benchmark; a leak is a correctness bug, not a style issue.
 - `planner/` prompt assembly must stay a pure function of (snapshot, goal, retrieved) → prompt, or
   the bounded-context guarantee quietly erodes.
+- `dashboard/` must stay a pure **reader** of the outcome log / ratchet / probe output. The moment it
+  needs a datum the log does not carry, the fix is to make the owning module emit it (recorded in
+  `docs/BACKLOG.md`), never to have the dashboard reach into the live agent or invent a parallel
+  format. It is also a web surface with four panels — keep each panel and the ground-truth join as
+  separate files so it does not become a second God-module beside `watch/`.

@@ -5,13 +5,15 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 
 ## Clean-room and adapter
 
-| Capability                                                                 | Status   | Phase |
-| -------------------------------------------------------------------------- | -------- | ----- |
-| Game-agnostic observation/action contract (`src/adapter/`)                 | proposed | P0    |
-| Label-stripping relabeling table (opaque entity/block/item IDs, persisted) | proposed | P0    |
-| String-channel filtering (chat, death messages, toasts, biomes, recipes)   | proposed | P1    |
-| Planner LLM client with no external-knowledge tools (code-level invariant) | proposed | P2    |
-| Un-relabel restricted to `probe/` and `watch/`                             | proposed | P0    |
+| Capability                                                                    | Status                               | Phase |
+| ----------------------------------------------------------------------------- | ------------------------------------ | ----- |
+| Game-agnostic observation/action contract (`src/adapter/`, `docs/ADAPTER.md`) | in progress — types defined, no impl | P0    |
+| Capability negotiation (`CapabilityDeclaration`)                              | in progress — types defined          | P0    |
+| Label-stripping relabeling table (opaque entity/block/item IDs, persisted)    | proposed — minter contract defined   | P0    |
+| String-channel filtering (chat, death messages, toasts, biomes, recipes)      | proposed                             | P1    |
+| Structured in-game teaching channel (`teaching.ts`), text capability-gated    | in progress — types defined          | P1    |
+| Planner LLM client with no external-knowledge tools (code-level invariant)    | proposed                             | P2    |
+| Un-relabel restricted to `probe/` and `watch/` (lint-enforced)                | done — `.oxlintrc.json` override     | P0    |
 
 ## Minecraft body (`src/mc/`)
 
@@ -31,11 +33,23 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 | prismarine-viewer web page (1st/3rd person), decoupled from the agent loop | proposed | P0    |
 | Spectate via a real client on the same server                              | proposed | P0    |
 
+## Dashboard (`src/dashboard/`)
+
+| Capability                                                                                    | Status   | Phase |
+| --------------------------------------------------------------------------------------------- | -------- | ----- |
+| Read-only observability web surface framing the four panels                                   | proposed | P7    |
+| Viewport panel — embeds the `src/watch/` prismarine-viewer feed                               | proposed | P7    |
+| Stats panel — vitals, resources, deaths/respawns, discovery-rate, token/cost burn, throughput | proposed | P7    |
+| Decisions panel — goal + why, skill invoked/authored, reverts fired                           | proposed | P7    |
+| Logs panel — episodic event log, skill runs, distilled lessons                                | proposed | P7    |
+| Dual opaque vs. ground-truth view (privileged un-relabel, ADR-016 fork 4)                     | proposed | P7    |
+| Reader of the episodic outcome log / ratchet / probe output (no parallel format)              | proposed | P7    |
+
 ## Reflex (`src/reflex/`)
 
 | Capability                                                                                    | Status   | Phase |
 | --------------------------------------------------------------------------------------------- | -------- | ----- |
-| Flee-at-health rule                                                                           | proposed | P1    |
+| Flee-under-damage rule (reacts to `damaged`; fatal-stat anchor learned, ADR-017)              | proposed | P1    |
 | Avoid-radius from entities tagged hostile                                                     | proposed | P1    |
 | Engage / retreat decision                                                                     | proposed | P1    |
 | Hard invariants: never path through `lethal-contact` blocks; never remove the block underfoot | proposed | P1    |

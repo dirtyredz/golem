@@ -5,25 +5,66 @@ As of 2026-09-18 nothing is built; this is the trough of decisions the proposal 
 
 ## Open questions
 
-- **[P0, decide in P0] What does "on-screen information" include?** The naive-player principle is
-  "if a first-time human player sees it, the agent may see it, relabeled." Decide per affordance:
-  the unlocked recipe book (yes, relabeled), item tooltips (probably), advancement toasts (text
-  stripped, event kept?), death-message cause (kept as an ID, text stripped). Record each ruling in
-  `docs/DECISIONS.md`.
+- **[P0, partly settled by ADR-016] What does "on-screen information" include?** The contract now
+  fixes the shape: unlocked recipe-book entries → `teaching.pattern` (item grid → result, opaque);
+  tooltips → `inspect` attrs; advancement toasts → `teaching.milestone` (refs only; text only under
+  `teaching.text`, off on the rig); death-message cause → `cause_N`. Still open for P0: which
+  Mineflayer fields become `attr_N` on entities/blocks/self (the candidate list is every state a
+  player can see: burning, lit, open, growth stage, crouching), and the default local volume.
 - **[P0, decide in P0] Which Minecraft version is the rig?** Proposed 1.21.4 (see
   `docs/GOTCHAS.md`); confirm pathfinder / pvp / hawkeye all behave on it before P1.
 - **[P1] Which invariants are truly game-agnostic?** "Never remove the block underfoot" assumes
   gravity and diggable ground; flag any invariant that would not hold in EvilEye.
 - **[P1] Fitness function shape.** Survival time, deaths/hour, goal progress, resource delta — how
   weighted, and how to keep the optimizer from learning "stand still in a hole."
-- **[P2] Adapter wire protocol.** In-process interface for Mineflayer is fine; EvilEye needs a
-  socket. Define the wire format (JSON over WebSocket?) early enough that `src/mc/` can be tested
-  through it too, so the two implementations cannot drift.
+- **[P2] Adapter wire protocol.** The contract types are already plain JSON (ADR-016), so only
+  the framing is open: JSON over WebSocket, request ids for `act`/`observe`, event fan-out. Define
+  it early enough that `src/mc/` can be tested through it too, so the two implementations cannot
+  drift.
+- **[P1] `entity_left` on kill.** The contract reports `removed` vs `out_of_range` only. Decide
+  whether a kill the agent caused deserves its own observed effect (a human sees the death
+  animation) or whether `removed` right after `attack` is enough signal.
 - **[P2] Does relabeling leak through structure?** Numeric IDs are permuted, but counts, drop
   tables, and spawn patterns are still Minecraft's. Decide whether that is acceptable (a human also
   sees the structure) or whether the probe should report a "prior-leak" estimate.
 - **[P5] Ground-truth source for calibration.** `minecraft-data` gives drops and recipes; entity
   behaviour (explodes, ranged, flees) needs a hand-written table.
+
+## Dashboard emissions (P7 needs these — the agent modules must produce them)
+
+The dashboard (ROADMAP P7, `docs/ARCHITECTURE.md` §8) is a pure **reader** of what the agent
+already emits. Each item below is a datum a panel needs that the owning module does not yet specify;
+the emission is the owning module's job, not the dashboard's. All records share the episodic
+outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
+
+- **[P2] Outcome-log record schema.** `src/memory/` owns the append-only log but its record shapes
+  are "deferred to implementation." Fix the common envelope and the discriminated `kind` union
+  (`decision`, `skill_run`, `revert`, `lesson`, `discovery`, `throughput`, plus mirrored `died` /
+  `respawned`). This schema is the dashboard's contract; define it when the log lands.
+- **[P2] Planner `decision` record with per-call token/cost accounting.** `src/planner/` must log,
+  per call: trigger, model, goal chosen, the **rationale** (the "why" it already reasons out),
+  skill selected or authored, and `tokens` {input, output, cached} + computed `costUsd`. Token/cost
+  accounting is referenced by the cost model (ARCHITECTURE §5, ADR-008) but **nothing currently
+  emits it** — it is the source for both the Decisions panel and the token/cost-burn stat.
+- **[P2] Skill-run record.** `src/skills/` executor emits `skill_run` (skill id, args, outcome,
+  `FailureReason`, retries, `durationMs`). Conceptually already "every skill run" in the log; needs
+  a defined shape.
+- **[P2] Lesson record.** `src/memory/` reflection emits `lesson` (id, distilled opaque text, source
+  event window, confidence, supersedes) so the Logs panel can show lessons as they are distilled.
+- **[P3] Revert record.** `src/learning/` already writes a "reverted because…" entry; give it a
+  machine-readable shape (subject, from→to version, trigger, fitness before/after) for the Decisions
+  and Logs panels.
+- **[P5] Structured discovery output.** `src/probe/` emits the QA **report** as prose; the Stats
+  panel needs a machine-readable `discovery` record too (category, discovered/total, first-discovery
+  tick, deaths-to-discover) so discovery-rate can be plotted, not just read.
+- **[P4] Throughput / progress-per-effort metric.** The optimizer's fitness inputs are close, but
+  ADR-015's utility — (progress × novelty) ÷ (time × effort) — is not emitted as a metric. Define
+  the numerator (a progress signal) and denominator (effort = wall time + token cost + action count)
+  and emit a `throughput` record per epoch for the Stats panel.
+- **[P7] Live sample lane.** A periodic `stat_sample` (current vitals + resource counts + cumulative
+  `costUsd`) for the "watch right now" case, sampled off the live adapter snapshot + the planner's
+  running cost counter. A convenience over data the log already records; decide the cadence and who
+  taps it (likely the composition root) when the dashboard is built.
 
 ## Deferred work
 
@@ -42,7 +83,13 @@ As of 2026-09-18 nothing is built; this is the trough of decisions the proposal 
   only. Not relevant while golem is pure TS; becomes relevant if the EvilEye harness (C++) is
   developed from this repo instead of `projects/EvilEye`.
 - **[P2] Viewer auth** — prismarine-viewer has none; fine on localhost, needs a proxy if ever
-  exposed.
+  exposed. The dashboard (P7) inherits the same "local only, no auth" posture.
+- **[P7] Dashboard framework choice** — deferred, a build-phase decision, not settled here. The
+  surface is read-only over JSON, so it needs little: a **suggestion** is a small static SPA plus a
+  read-only JSON/SSE endpoint over the outcome log + ratchet + probe output, reusing the
+  express/socket.io that `prismarine-viewer` already pulls in (GOTCHAS) rather than adding a heavy
+  framework. Weigh a light option (plain + SSE) against a component framework only if the four panels
+  grow interactive. Kept a suggestion until P7.
 
 ## Known issues
 

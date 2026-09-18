@@ -43,12 +43,14 @@ agent must never see anything its priors can grab. The adapter presents the worl
 - Every string channel is filtered: entity/block/item names, display names, chat, death messages,
   advancement toasts, sounds, biome names, enchantment names. Numbers that a human player sees
   (health, hunger, durability, coordinates, light level, time of day) pass through.
-- Only two consumers may resolve an opaque ID back to a real name: `src/probe/` (offline scoring
-  against ground truth) and `src/watch/` (the human's view). The planner, skills, reflex layer, and
-  memory never can; there is no import path.
-- The adapter contract — observations, actions, events — is deliberately **game-agnostic**. Skills
-  are authored against it, reflex rules read it, memory stores its IDs. Swapping `src/mc/` for an
-  EvilEye implementation changes nothing above the adapter.
+- Only the privileged human/QA consumers may resolve an opaque ID back to a real name: `src/probe/`
+  (offline scoring against ground truth), `src/watch/` (the human's view), and `src/dashboard/` (the
+  human window that frames it; §8). The planner, skills, reflex layer, and memory never can; there is
+  no import path.
+- The adapter contract — observations, actions, events, capabilities — is deliberately
+  **game-agnostic**. Skills are authored against it, reflex rules read it, memory stores its IDs.
+  Swapping `src/mc/` for an EvilEye implementation changes nothing above the adapter. The contract
+  itself is mapped in `docs/ADAPTER.md` (ADR-016).
 
 ### 1c. Transfer to EvilEye
 
@@ -83,7 +85,7 @@ tutorial, and no prior knowledge, at pennies per hour.
                  │ goto / attack / dig / place   │ done / blocked
   ┌──────────────▼───────────────────────────────┴───────────────┐
   │ 3. REFLEX   (deterministic, ms latency, tunable params)       │  flee, avoid, engage/retreat,
-  │    rules on damage / health / threat-scan events              │  learned-hazard avoidance
+  │    rules on damage / stat-change / threat-scan events         │  learned-hazard avoidance
   │    HARD INVARIANTS (game-agnostic, immutable at runtime)      │
   └──────────────┬───────────────────────────────▲───────────────┘
                  │ adapter actions               │ adapter events
@@ -125,11 +127,15 @@ below it, and each is invoked only when the one below cannot handle the situatio
 
 ### Layer 3 — Reflex (`src/reflex/`)
 
-- Deterministic rules on adapter events (`damaged`, `health`, a tick-rate threat scan): flee below
-  a health threshold, keep an avoid-radius from entities tagged hostile, engage/retreat decision,
-  never path through a block tagged lethal-contact, never remove the block under your own feet.
-  Navigation itself is `adapter.goto` — A\* in `src/mc/` via `mineflayer-pathfinder`; the LLM
-  never plans routes.
+- Deterministic rules on adapter events (`damaged`, `stat_changed`, a tick-rate threat scan): flee
+  on repeated/heavy `damaged` events (damage is perceivable as pain), keep an avoid-radius from
+  entities tagged hostile, engage/retreat decision, never path through a block tagged lethal-contact,
+  never remove the block under your own feet. The flee rule reacts to **damage**, not to a known
+  health bar: the agent is not told which `stat_N` is life (ADR-017), so "flee when `stat_X` is low"
+  is a **learned refinement** added once mortality is discovered by correlating stat depletion with
+  the `died` event. Expect more early deaths before that anchor is learned — accepted, and itself a
+  QA signal (see `docs/GOTCHAS.md`). Navigation itself is `adapter.goto` — A\* in `src/mc/` via
+  `mineflayer-pathfinder`; the LLM never plans routes.
 - **Hazard tags are learned, not hard-coded.** "Never path into lava" is expressed as "never path
   into a block class tagged `lethal-contact`", and `block_142` earns that tag from the first damage
   event it causes. The tag lives in memory, survives death, and is pushed into the pathfinder's
@@ -268,8 +274,11 @@ boundary (ADR-012):
 
 - **The bootstrap frame is fair.** The action vocabulary / controls are **interface knowledge**,
   like a control scheme — legitimately given, because the agent needs its action space defined to
-  act at all. So is the objective/directive (what to want) and the low-level survival appetites
-  (motivation). These are distinct from **game knowledge**, which is not given.
+  act at all. So is the objective/directive (what to want), the low-level survival appetites stated
+  generically (avoid dying / avoid negative state changes — motivation), and reacting to the
+  perceivable `damaged` event. These are distinct from **game knowledge**, which is not given.
+  **Which `stat_N` is life is on the answers side** — discovered by dying, never declared (ADR-017),
+  not part of the frame.
 - **Mechanics, recipes, and structure patterns are never told out-of-band.** The only sanctioned
   channel for a mechanic is in-game teaching (6b), which arrives through the adapter as perceived
   game content.
@@ -296,12 +305,84 @@ Observation is decoupled from the agent loop:
 
 Watching costs zero tokens and never blocks the agent.
 
-## 8. External interfaces
+## 8. Dashboard — the human window (`src/dashboard/`)
 
-| Interface                                       | Direction  | Notes                                                                                        |
-| ----------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------- |
-| Minecraft Java server (protocol via Mineflayer) | both       | Version pinned to one Mineflayer supports; see `docs/GOTCHAS.md`. Only `src/mc/` touches it. |
-| EvilEye in-engine harness (future)              | both       | Implements the adapter wire contract; the gating dependency for P6.                          |
-| LLM API (Anthropic)                             | out        | Only from `src/planner/`. Prompt caching required. No tools.                                 |
-| prismarine-viewer HTTP                          | in (human) | Local port, no auth; do not expose publicly.                                                 |
-| Filesystem `data/`                              | both       | Skills (tracked) and runtime logs / params / label table (ignored).                          |
+`src/watch/` (§7) is the raw 3D feed; the **dashboard** is the assembled human view around it — the
+surface for both "watch from time to time" and the QA-report read. It is a **pure reader**: like the
+probe, it runs out-of-band, reads what the agent already emitted, and nothing in the agent path
+depends on it. It reads `src/memory/` (the episodic outcome log, lessons, tags), `src/learning/`
+(ratchet state and revert records), `src/probe/` (structured discovery/QA output), embeds the
+`src/watch/` viewport, and — as a privileged consumer per ADR-016 fork 4 — holds the
+`GroundTruthView` so a human sees both what the agent knows and what things really are.
+
+### 8a. Four panels
+
+1. **Viewport** — the live `src/watch/` prismarine-viewer feed, embedded (§7). The dashboard does not
+   re-implement the 3D view; it frames it.
+2. **Stats** — vitals, resources, deaths & respawns, **discovery-rate vs. ground truth**,
+   **token/cost burn**, and **throughput = progress-per-effort** (the ADR-015 utility made visible:
+   is the agent buying progress cheaply, or grinding?).
+3. **Decisions** — the LLM decision stream: each goal chosen and **why**, the skill invoked or
+   authored, and reverts fired by the ratchet (`src/learning/`).
+4. **Logs** — the episodic event log, skill runs, and distilled lessons as they land.
+
+### 8b. Data model — the dashboard is a reader, not a second format
+
+The dashboard invents **no** new record format. Its primary source is the **append-only episodic
+outcome log** (`src/memory/`, `data/runtime/`) — the same log the ratchet, optimizer, probe, and
+retrieval already query. That log's records are the dashboard's contract. Every record shares one
+envelope and a `kind` discriminator:
+
+| Field       | Meaning                                             |
+| ----------- | --------------------------------------------------- |
+| `seq`       | monotonic append index (the log is append-only)     |
+| `tick`      | game tick (adapter time), for lining up with events |
+| `wallClock` | ISO timestamp, for cost/throughput over real time   |
+| `kind`      | discriminates the record union below                |
+| `payload`   | the per-kind body                                   |
+
+The record kinds the panels consume, and where each already comes from:
+
+| Record (`kind`)    | Emitted by       | Feeds panel      | Payload (opaque IDs only)                                                                                                                                            |
+| ------------------ | ---------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `decision`         | `src/planner/`   | Decisions, Stats | trigger (goal-reached/failed/novel/periodic), model, goal chosen, **rationale** (the "why"), skill selected or authored, `tokens` {input, output, cached}, `costUsd` |
+| `skill_run`        | `src/skills/`    | Decisions, Logs  | skill id, args, outcome (done/failed/cancelled), `FailureReason`, retries, `durationMs`                                                                              |
+| `revert`           | `src/learning/`  | Decisions, Logs  | subject (skill id / param-set), from→to version, trigger (deaths/hr, no-progress-since-N, death-spiral), fitness before/after                                        |
+| `lesson`           | `src/memory/`    | Logs             | lesson id, distilled text (opaque), source event window, confidence, supersedes                                                                                      |
+| `died`/`respawned` | adapter events   | Stats, Logs      | as `AdapterEvent` (`cause`, `source`, `statsAtDeath`)                                                                                                                |
+| `discovery`        | `src/probe/`     | Stats            | category, discovered/total, first-discovery tick, deaths-to-discover (structured, not the prose report)                                                              |
+| `throughput`       | `src/optimizer/` | Stats            | epoch, progress-per-effort = (progress × novelty) ÷ (time × effort), plus its terms (ADR-015)                                                                        |
+
+Two things do **not** come from the historical log and ride a small **live lane** instead (for the
+"watch right now" case): a periodic `stat_sample` (current vitals + resource counts + cumulative
+`costUsd`, sampled at a fixed cadence off the live adapter snapshot and the planner's running cost
+counter) and the viewport feed itself. The live lane is a convenience over the same data the log
+records; nothing is stored only in it.
+
+Several of these emissions are **not yet specified** by the modules that must produce them (notably
+per-call token/cost accounting in the planner, and machine-readable — not prose — discovery and
+throughput output). They are recorded in `docs/BACKLOG.md` against the owning module; the dashboard
+is the consumer that fixes their shape.
+
+### 8c. Dual opaque vs. ground-truth view
+
+The whole point of the dashboard over a log tail is showing **both** columns at once: what the agent
+knows (`entity_7`, plus any label it has learned — "the thing that explodes") **and** the real name
+(`creeper`), side by side. The agent's own records carry only opaque IDs and its own relabeled words;
+the dashboard resolves the real names through the `GroundTruthView` (`resolve`, `unrelabel`) exactly
+as the viewer does. This privilege is the same one ADR-016 fork 4 grants `probe/` and `watch/`, and
+it is one-directional: the dashboard reads the un-relabel; the un-relabel never flows back toward the
+agent. A human reading the Decisions panel sees the agent reason about `entity_7` while the dashboard
+annotates "= creeper" — which is precisely the discovery-vs-reality gap the probe measures, made
+legible.
+
+## 9. External interfaces
+
+| Interface                                       | Direction  | Notes                                                                                                                  |
+| ----------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Minecraft Java server (protocol via Mineflayer) | both       | Version pinned to one Mineflayer supports; see `docs/GOTCHAS.md`. Only `src/mc/` touches it.                           |
+| EvilEye in-engine harness (future)              | both       | Implements the adapter wire contract; the gating dependency for P6.                                                    |
+| LLM API (Anthropic)                             | out        | Only from `src/planner/`. Prompt caching required. No tools.                                                           |
+| prismarine-viewer HTTP                          | in (human) | Local port, no auth; do not expose publicly.                                                                           |
+| Dashboard HTTP                                  | in (human) | Read-only view over the outcome log / ratchet / probe output; embeds the viewer. Local, no auth; same exposure caveat. |
+| Filesystem `data/`                              | both       | Skills (tracked) and runtime logs / params / label table (ignored).                                                    |

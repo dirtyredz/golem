@@ -5,7 +5,9 @@ The only module that imports `mineflayer`, `mineflayer-pathfinder`, `mineflayer-
 `src/adapter/` contract: connection and reconnect at a pinned version, auto-respawn, world queries
 feeding the relabeled snapshot, and the action primitives — `goto` via pathfinder (A\*; learned
 hazard blocks pushed into the movement-cost table), `attack` via pvp, `aim` via hawkeye, plus
-dig/place/use/inventory.
+dig/place/use/inventory. Today only `mineflayer-adapter.ts` exists: a signature stub that
+`implements GameAdapter` and returns the `AdapterBundle` (agent face + ground-truth face) the
+composition root splits. It is the only module that holds a `LabelMinter`.
 
 ## Instinct list
 

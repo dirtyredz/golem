@@ -16,9 +16,22 @@ expensive to rediscover.
   memory poisons the run. If a new Mineflayer field is exposed through the adapter, it goes through
   the relabeling table or the string filter first. Grep the prompt assembly for Minecraft vocabulary
   in CI.
-- **Un-relabeling is allowed in exactly two places:** `src/probe/` (offline scoring) and
-  `src/watch/` (the human's viewer). Nothing else may import the label table. Keep it that way with
-  an import rule, not a comment.
+- **Un-relabeling is allowed only in the privileged human/QA consumers:** `src/probe/` (offline
+  scoring), `src/watch/` (the human's viewer), and `src/dashboard/` (the human window; ADR-016 fork
+  4). Nothing else may import the label table. The import rule
+  exists: the `no-restricted-imports` override in `.oxlintrc.json` blocks
+  `src/adapter/groundtruth.ts` and `src/adapter/labels.ts` from the agent layers. If you add a
+  new agent-layer directory, add it to that override's `files` list or the rule silently does not
+  cover it.
+- **The forward minter leaks too.** `LabelMinter.mint(kind, realKey)` takes a real name as input;
+  a holder that can guess names ("creeper"?) reads the mapping straight back. Only `src/mc/` holds
+  a minter. Never pass one into a skill context, a planner tool, or memory.
+- **Opaque ids must not be first-seen counters.** The things seen first are the common things;
+  `block_1` = "the ground at spawn" is a hint. Draw the number from the seeded shuffle
+  (`src/adapter/labels.ts` header) and never reuse the game's own numeric id.
+- **Teaching text is a leak on the rig.** `capabilities.teaching.text` must be false for
+  Minecraft runs: even with names replaced, recognisable phrasing ("Acquire item_31") is a prior
+  the model can grab. It is meant for EvilEye, where there are no priors to leak.
 - **Hand-coded instincts weaken the benchmark.** Any Minecraft-specific hazard the agent is spared
   from learning goes on the documented list in `src/mc/README.md`. Default empty; every entry is a
   thing the EvilEye run will also not learn on its own.
@@ -28,6 +41,16 @@ expensive to rediscover.
   you must unblock it to test downstream content, add the unblock as an **in-game affordance** (so
   even the unblock is being tested), never as an out-of-band hint. Fair to tell it: controls and the
   objective. Never fair: mechanics, recipes, structure patterns. See `docs/DECISIONS.md` ADR-012/013.
+- **No day-one mortality anchor — the agent is not told which stat is life.** `StatDeclaration`
+  carries only `id`/`min`/`max`; nothing marks a stat as health/life (ADR-017). The reflex flee rule
+  therefore cannot start out watching a known health bar — it reacts to the **`damaged` event
+  itself** (damage is perceivable like pain). "Which `stat_N` depleting means death" is a **learned**
+  parameter, discovered by correlating stat depletion with the `died` event (`statsAtDeath` names the
+  vitals at each death) and fed back to the reflex/optimizer as a lesson. **Expect more deaths in
+  early runs** before that anchor is learned — this is accepted and is itself a QA signal (does the
+  game teach mortality, and how fast?). Do NOT re-add a `life` flag or whisper the fatal stat to
+  unblock a run — that buries the exact measurement the probe exists to make (see the "just tell it
+  one thing" trap above, and ADR-012/014/017).
 - **The drive to automate is not the ability to automate.** The agent is driven to automate
   (progress-per-effort utility, ADR-015), but automation mechanics (redstone, hoppers, farms) must
   be **discovered** through in-game affordances like any other mechanic — never hardcoded. Keep the

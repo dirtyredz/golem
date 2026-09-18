@@ -2,5 +2,38 @@
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "oxc"],
   "ignorePatterns": ["dist/", "node_modules/", "data/runtime/"],
-  "rules": {}
+  "rules": {},
+  "overrides": [
+    {
+      "files": [
+        "src/planner/**",
+        "src/skills/**",
+        "src/reflex/**",
+        "src/memory/**",
+        "src/learning/**",
+        "src/optimizer/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/adapter/groundtruth", "**/adapter/groundtruth.js"],
+                "message": "Only src/probe/ and src/watch/ may un-relabel. The agent layers import from src/adapter/index.js only."
+              },
+              {
+                "group": ["**/adapter/labels", "**/adapter/labels.js"],
+                "message": "The label minter takes real names as input; agent layers may not hold it."
+              },
+              {
+                "group": ["mineflayer", "mineflayer-*", "minecrafthawkeye", "prismarine-*"],
+                "message": "Nothing above src/adapter/ may import the Minecraft body (CLAUDE.md non-negotiables)."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
 }
