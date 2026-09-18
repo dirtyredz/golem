@@ -68,6 +68,13 @@ outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
 
 ## Deferred work
 
+- **[P1, wanted early] Easy on/off control for George (the runner/lifecycle).** The owner needs to
+  start and stop the agent without hassle. MVP: `npm run` start/stop scripts + a Windows system-tray
+  toggle (mirror the harness `claude-rc-tray.ps1` pattern — start hidden, quit from the tray icon);
+  later a start/stop button in the dashboard (P7). Owns the process lifecycle: clean connect/
+  disconnect from the Minecraft server, and a graceful shutdown that flushes the outcome log and the
+  last-good ratchet state so nothing learned is lost on stop. ("George" = the agent's name; Golem =
+  the project.)
 - **[P2] EvilEye in-engine harness** — lives in `projects/EvilEye`, not here; implements the adapter
   contract. Gating dependency for ROADMAP P6.
 - **[P2] Vector retrieval** — keyword top-K first; add embeddings only if retrieval quality blocks P4.
