@@ -17,8 +17,11 @@ export interface LogSource {
 }
 
 export interface StatSampleSource {
-  /** The most recent sample, if any has been taken. */
-  latest(): StatSample | undefined;
+  /**
+   * Recent samples, ascending by tick, bounded by the source (it decides how much history a
+   * fresh client gets — enough for a trend, never the whole run). Empty until one is taken.
+   */
+  recent(): readonly StatSample[];
   subscribe(listener: (sample: StatSample) => void): Unsubscribe;
 }
 

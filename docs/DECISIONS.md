@@ -3,6 +3,32 @@
 Format: context → decision → rationale → rejected alternatives. All are **proposed** as of
 2026-09-18; none has been exercised by running code yet.
 
+## ADR-020 — Dashboard charts are hand-rolled inline SVG, no charting dependency
+
+- **Context:** ARCHITECTURE §8a.2 asks the Stats panel for vitals trends, a deaths timeline,
+  discovery-rate vs. ground truth, cumulative cost, and throughput per epoch — five small charts
+  in one panel of a four-panel grid. The obvious move is a charting library (Recharts, Chart.js,
+  visx); the dashboard is a self-contained package (ADR-018), so the dependency would be its own,
+  but it would still be the largest thing in the bundle by far.
+- **Decision:** Charts are **hand-rolled inline SVG React components** under
+  `client/src/charts/` — one mark per file (`Sparkline`, `LineChart`, `ColumnChart`, `BarRow`,
+  `EventTimeline`, `StatTile`) over pure `scale` / `hover` helpers and one shared tooltip. Colour is
+  a small validated palette (four categorical slots stepped per light/dark surface, a fixed
+  status pair) as CSS custom properties in `styles.css`, so charts theme with the app. Every
+  plotted chart carries the hover layer (crosshair / per-mark tooltip), a legend for ≥2 series,
+  and a table or visible values as the non-hover read. The Stats panel itself is split into one
+  section per metric (`client/src/stats/`), composed by `StatsPanel.tsx`.
+- **Rationale:** at this grain (≤ ~100 points, five forms) a library buys nothing the ~700 lines
+  of primitives do not, and costs a 100–300 kB dependency, its own theming layer to fight, and a
+  second opinion on marks. Inline SVG keeps the package lean, the marks exactly to spec (thin
+  lines, capped columns, surface rings, recessive hairline grid), and the dual-view `DualId`
+  renderable inside tooltips and tile labels — which a library's string-label API would not allow.
+- **Revisit when:** a chart needs zoom/brush, >1k points, or a form the primitives do not cover
+  (heatmap, scatter). Then add the library to the **dashboard's** `package.json`, never the root.
+- **Rejected:** Recharts / Chart.js / visx now — weight and theming friction for five small
+  charts; a canvas renderer — no DOM for the dual-view labels in tooltips; drawing charts in the
+  Viewport panel's iframe — wrong panel, and it couples stats to the viewer being up.
+
 ## ADR-018 — Dashboard framework: React + Vite + zustand SPA over a thin read-only express reader, as a self-contained package
 
 - **Context:** ROADMAP P7 and ARCHITECTURE §8 name the observability dashboard — four panels

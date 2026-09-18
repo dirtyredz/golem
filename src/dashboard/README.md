@@ -46,6 +46,8 @@ server's base).
   view's backing table.
 - `server/` — thin read-only express: config, sources, JSON routes, SSE, static client, app, main.
 - `client/` — React 19 + Vite + zustand SPA; one file per panel under `src/panels/`, the dual view
-  under `src/groundtruth/`, one store under `src/store/`.
+  under `src/groundtruth/`, one store under `src/store/`, the Stats panel's sections + selectors
+  under `src/stats/`, and the inline-SVG chart primitives (no charting dep, ADR-020) under
+  `src/charts/`.
 
 Swapping stub for real happens in `server/main.ts` only (`docs/BACKLOG.md`, "Wire real sources").

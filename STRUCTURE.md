@@ -103,6 +103,8 @@ Rules that keep the shape honest:
   - `src/dashboard/sample/` — stub data conforming to `model/`; the only place real names appear (the stub view's backing table)
   - `src/dashboard/server/` — the thin read-only express reader: config, sources, JSON routes, SSE, static-client, app, main (GET/HEAD only)
   - `src/dashboard/client/` — the React 19 + Vite + zustand SPA (one file per panel under `client/src/panels/`, the dual view under `client/src/groundtruth/`, one store under `client/src/store/`; `vite.config.ts` + client `tsconfig.json` live here)
+    - `src/dashboard/client/src/charts/` — chart primitives, one mark per file, hand-rolled inline SVG (ADR-020): `StatTile`, `Sparkline`, `LineChart`, `ColumnChart`, `BarRow`, `EventTimeline`, `Legend`, `ChartTooltip`, plus the pure `scale` / `hover` / `palette` helpers, the `use-width` measure hook, and `charts.css`. Data-agnostic — nothing here knows a record kind
+    - `src/dashboard/client/src/stats/` — the Stats panel's content: selectors (`summary` totals, `series` time series, `format`) and one section component per metric area (`VitalsSection`, `DeathsSection`, `DiscoverySection`, `CostSection`, `ThroughputSection`, framed by `StatSection`); `panels/StatsPanel.tsx` only composes them
 - `data/skills/` — LLM-authored skills (generated code against the adapter API, version-controlled, one file per skill)
 
 `src/index.ts` is the composition root. `data/runtime/` (outcome logs, param history, the
@@ -123,7 +125,10 @@ None yet — only the adapter contract types exist. Watch for these as the phase
   needs a datum the log does not carry, the fix is to make the owning module emit it (recorded in
   `docs/BACKLOG.md`), never to have the dashboard reach into the live agent or invent a parallel
   format. It is also a web surface with four panels — keep each panel and the ground-truth join as
-  separate files so it does not become a second God-module beside `watch/`.
+  separate files so it does not become a second God-module beside `watch/`. The Stats panel is the
+  one most likely to swell (every new metric wants a tile): it is split into `client/src/stats/`
+  (one section per metric, selectors beside them) over `client/src/charts/` (data-agnostic marks);
+  a new metric is a new section file plus, at most, a new mark — never a bigger `StatsPanel.tsx`.
 - `dashboard/` owns its own `package.json` / `node_modules` (ADR-018); the agent's root manifest must
   stay free of dashboard/UI deps. Its only compile-time reach into the agent is the privileged
   `import type` of `src/adapter/groundtruth.ts` (a sanctioned un-relabel consumer, ADR-016 fork 4) —

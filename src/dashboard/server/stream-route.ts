@@ -1,7 +1,7 @@
 /**
  * `GET <apiBase>/stream` — Server-Sent Events. On connect: replay every log record after
- * `Last-Event-ID` (all of them for a fresh client), then the latest stat sample, then live
- * records and samples as they arrive. Framing is `StreamMessage` from `src/dashboard/model/live.ts`.
+ * `Last-Event-ID` (all of them for a fresh client), then the source's recent stat samples (the
+ * trend window), then live records and samples as they arrive. Framing is `StreamMessage` from `src/dashboard/model/live.ts`.
  */
 
 import type { Request, Response } from "express";
@@ -40,8 +40,9 @@ export function createStreamHandler(deps: StreamRouteDeps) {
     for (const record of deps.log.snapshot()) {
       if (record.seq > after) writeMessage(res, { event: "record", data: record });
     }
-    const latest = deps.stats.latest();
-    if (latest) writeMessage(res, { event: "stat_sample", data: latest });
+    for (const sample of deps.stats.recent()) {
+      writeMessage(res, { event: "stat_sample", data: sample });
+    }
 
     const onRecord = (record: LogRecord) => writeMessage(res, { event: "record", data: record });
     const onSample = (sample: StatSample) =>

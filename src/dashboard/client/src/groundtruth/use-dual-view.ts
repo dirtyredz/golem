@@ -18,8 +18,11 @@ export interface DualView {
   readonly lessons: readonly string[];
 }
 
-/** id → lesson ids mentioning it, derived from the log's `lesson` records. */
-function useLearnedLabels(): ReadonlyMap<OpaqueId, readonly string[]> {
+/**
+ * id → lesson ids mentioning it, derived from the log's `lesson` records — the set of things
+ * George has put a name to. Insertion order is first mention in the log.
+ */
+export function useLearnedLabels(): ReadonlyMap<OpaqueId, readonly string[]> {
   const records = useDashboardStore((s) => s.records);
   return useMemo(() => {
     const map = new Map<OpaqueId, string[]>();

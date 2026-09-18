@@ -13,13 +13,19 @@ import type { StatSample } from "../../../model/live.js";
 
 export type ConnectionState = "connecting" | "live" | "reconnecting" | "error";
 
+/** How many live samples the client keeps for the vitals trend (~6 min at the 2 s cadence). */
+export const SAMPLE_HISTORY = 180;
+
 export interface DashboardState {
   readonly config: DashboardClientConfig | undefined;
   /** opaque id → real key; the privileged legend (ADR-016 fork 4), read-only here. */
   readonly legend: ReadonlyMap<OpaqueId, string>;
   /** Ascending by `seq`, deduplicated. */
   readonly records: readonly LogRecord[];
+  /** The latest live sample (`samples.at(-1)`), for the "right now" readouts. */
   readonly sample: StatSample | undefined;
+  /** Recent live samples, ascending by tick, deduplicated, bounded to `SAMPLE_HISTORY`. */
+  readonly samples: readonly StatSample[];
   readonly connection: ConnectionState;
 
   setConfig(config: DashboardClientConfig): void;
@@ -34,6 +40,7 @@ export const useDashboardStore = create<DashboardState>((set) => ({
   legend: new Map(),
   records: [],
   sample: undefined,
+  samples: [],
   connection: "connecting",
 
   setConfig: (config) => set({ config }),
@@ -47,6 +54,13 @@ export const useDashboardStore = create<DashboardState>((set) => ({
       }
       return { records: [...state.records, record] };
     }),
-  setSample: (sample) => set({ sample }),
+  setSample: (sample) =>
+    set((state) => {
+      // A reconnect replays the source's recent window; anything at or before what we have is old.
+      const last = state.samples.at(-1);
+      if (last && sample.tick <= last.tick) return state;
+      const samples = [...state.samples, sample].slice(-SAMPLE_HISTORY);
+      return { samples, sample };
+    }),
   setConnection: (connection) => set({ connection }),
 }));
