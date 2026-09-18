@@ -78,9 +78,19 @@ outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
   (`scripts/george-tray.ps1`, hidden, start/stop/restart/quit from the tray icon). Stop is a message
   on the loopback control endpoint that runs the `ShutdownRegistry` — the seam the outcome log
   (P2) and the last-good ratchet (P3) register their flush into; today it flushes the label table
-  and closes the adapter. Left: a start/stop button in the dashboard (P7); a tray icon file
-  (`scripts/george.ico`, falls back to the stock icon); verifying the tray on the desktop.
+  and closes the adapter. Tray verified on Windows (launches hidden, starts George as a managed
+  child, George connects, graceful stop). Left: a start/stop button in the dashboard (P7); a tray
+  icon file (`scripts/george.ico`, falls back to the stock icon).
   ("George" = the agent's name; Golem = the project.)
+- **[P1/P7, post-merge] Tray also starts + opens the dashboard.** Owner wants `npm run tray` to
+  launch the dashboard alongside George: spawn it as a SECOND managed child
+  (`npm --prefix src/dashboard start`), add an "Open dashboard" menu item, auto-open the browser to
+  `DASHBOARD_PORT`, tear it down on Stop/Quit; read `DASHBOARD_HOST` / `DASHBOARD_PORT` /
+  `VIEWER_PORT` / `DASHBOARD_VIEWPORT_URL` from `.env` (as the tray already reads `VIEWER_PORT`). The
+  dashboard session guarantees a clean prod `start` + one-time `ci`+`build`, and makes `start` fail
+  loudly if the client isn't built so the tray can surface it. BLOCKED until `feat/p0-george-runner`
+  and `feat/dashboard-observability` are both merged to `main` (the dashboard only lives on the other
+  branch). Split: the runner/tray owns process orchestration, the dashboard session owns internals.
 - **[P1] P0 body gaps to close.** `hud.container` / `hud.combine` are always `null` (no inventory
   UI yet); `teaching` is always empty (structured teaching is P1 string-channel work);
   `capabilities.observation.light` is false (`bot.blockAt(pos).light` exists — wire it);
@@ -142,6 +152,15 @@ outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
   `respawned` → walked again, viewer HTTP 200, `npm run stop` ran every hook. **Still unverified:**
   respawn after a console `/kill`, reconnect after a kick, the viewer actually rendering in a
   browser (only the HTTP page was probed), and the tray on the desktop.
+- **Initial connect now retries with backoff instead of failing fast** (2026-09-18): a server that
+  isn't reachable at startup no longer exits George 1 (which had leaned on the tray's 15 s relaunch);
+  he retries indefinitely on the same 5 s→60 s backoff as a mid-run drop and connects once the
+  server comes up. Live-verified against the local server: pointed at a closed port (`MC_PORT=25599`)
+  George logged repeated `attempt 1/2/3…` with 5 s→10 s→20 s backoff and no process exit; `npm run
+stop` mid-retry stopped him gracefully in ~1.8 s (ran every hook, self-exited, no hard-kill); the
+  normal port (25565) still connects and spawns on attempt 1. This also fixed a pre-existing
+  `stop.ts` bug where the stop client never drained the control socket, so on Windows every graceful
+  stop silently timed out on the 20 s grace and fell through to `taskkill` (see `docs/GOTCHAS.md`).
 - **Entity events are unbounded by volume.** `entity_appeared` / `entity_left` fire for every entity
   the server tracks (its view distance), while `block_changed` is bounded to the max observation
   volume. Decide in P1 whether reflex wants the same bound on entities (needs a per-tick in/out

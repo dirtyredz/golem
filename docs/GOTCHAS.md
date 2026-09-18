@@ -87,11 +87,28 @@ expensive to rediscover.
   on the `death` event loses the candidate epoch. `src/mc/session.ts` handles `kicked` / `end` with
   a backoff reconnect and auto-respawns; `src/runner/signals.ts` logs unhandled rejections instead
   of dying. Persist ratchet state before every mutation, not after.
+- **The initial connect retries too — a missing server is not fatal.** A server that isn't up yet
+  at startup (still booting, or a blip) sends George's first connect down the **same** backoff path
+  as a mid-run drop (`session.ts` `handleLost`): he waits it out, retrying indefinitely at the
+  capped 5 s→60 s backoff, rather than exiting 1 and leaning on the tray's 15 s relaunch. So
+  `createMineflayerBundle()` (and `main`) stay pending until George actually spawns. Consequence for
+  shutdown: `session.start()` rejects **only** if `close()` is called before the first spawn, and an
+  external stop (`npm run stop` / a signal) must be able to exit while `main` is still waiting on
+  that first connect — `index.ts` runs the shutdown hooks then `process.exit(0)` from the stop path
+  itself, exactly as the signal handler already does, instead of relying on `main` reaching
+  `whenComplete`.
 - **Stopping George is a message, not a signal.** Windows delivers no SIGTERM to a detached Node
   process and `taskkill /F` skips every shutdown hook. `npm run stop` (and the tray) talk to the
   loopback control endpoint (`src/runner/control.ts`, `GEORGE_CONTROL_PORT`) which runs the
   `ShutdownRegistry` — label-table flush, adapter close, and whatever `memory/` / `learning/`
   register later. Anything with state to flush **registers a hook**; nothing relies on `exit`.
+- **A stop client must drain the control socket, or Windows never sees the close.** `npm run stop`
+  (`src/runner/stop.ts`) sends `stop`, then waits for the socket to close to know the shutdown ran.
+  On Windows a socket left with **unread** inbound data (the endpoint's `stopping\n` reply) does not
+  surface the peer's close as an `end`/`close` event, so the client must `socket.resume()` (or read
+  the reply) after sending — otherwise every stop silently times out on the 20 s grace and falls
+  through to the `taskkill` hard-kill, skipping the point of a graceful stop. The control-endpoint
+  test drains for the same reason.
 
 ## Minecraft / Mineflayer
 

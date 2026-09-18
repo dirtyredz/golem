@@ -48,6 +48,8 @@ export class BotSession extends EventEmitter<SessionEvents> {
   private attempt = 0;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private world: WorldIdentity = { hashedSeed: null, dimensionName: null };
+  /** Set while `start()` is waiting for the first spawn; `close()` calls it to release the caller. */
+  private pendingStart: (() => void) | null = null;
 
   constructor(
     private readonly config: McConfig,
@@ -70,21 +72,29 @@ export class BotSession extends EventEmitter<SessionEvents> {
     return this.current !== null && this.alive;
   }
 
-  /** Connect and resolve once the first body has spawned. Later reconnects are automatic. */
+  /**
+   * Connect and resolve once the first body has spawned. Later reconnects are automatic.
+   *
+   * A server that isn't reachable at startup is NOT fatal: a failed initial connect goes down the
+   * same backoff-retry path as a mid-run drop (`handleLost`), so George waits out a server that is
+   * still booting rather than exiting (docs/GOTCHAS.md "The initial connect retries too"). The
+   * promise therefore stays pending across failed attempts and settles only on the first spawn — or
+   * rejects if `close()` is called first, so a caller awaiting the first body is released on a stop
+   * that arrives mid-retry.
+   */
   start(): Promise<Bot> {
     return new Promise((resolve, reject) => {
       const onBot = (bot: Bot): void => {
-        this.off("lost", onLost);
+        this.pendingStart = null;
         resolve(bot);
       };
-      const onLost = (reason: string): void => {
+      this.pendingStart = (): void => {
         this.off("bot", onBot);
         reject(
-          new Error(`mc: could not connect to ${this.config.host}:${this.config.port}: ${reason}`),
+          new Error(`mc: closed before connecting to ${this.config.host}:${this.config.port}`),
         );
       };
       this.once("bot", onBot);
-      this.once("lost", onLost);
       this.connect();
     });
   }
@@ -94,6 +104,11 @@ export class BotSession extends EventEmitter<SessionEvents> {
     this.state = "closed";
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
+    if (this.pendingStart) {
+      const release = this.pendingStart;
+      this.pendingStart = null;
+      release();
+    }
     const bot = this.current;
     this.current = null;
     this.alive = false;

@@ -31,6 +31,10 @@ function requestStop(port: number): Promise<"stopped" | "not_running" | "timeout
       resolve("timeout");
     }, GRACE_MS);
     socket.once("connect", () => socket.write("stop\n"));
+    // Drain the `stopping` reply. On Windows a socket left with unread inbound data does not
+    // surface the peer's close as an `end`/`close` event, so without this the graceful stop would
+    // never be observed and every stop would fall through to the hard-kill below (GOTCHAS.md).
+    socket.resume();
     socket.once("close", () => {
       clearTimeout(timer);
       resolve("stopped");

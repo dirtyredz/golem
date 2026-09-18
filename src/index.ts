@@ -34,7 +34,10 @@ async function main(): Promise<void> {
   const control = await startControlEndpoint({
     ...loadRunnerConfig(),
     log: tagged("[runner]"),
-    onStop: () => shutdown.run("stop requested"),
+    // Like the signal handler, an external stop must exit even if `main` is wedged — e.g. still
+    // awaiting the first connect while George backs off a server that isn't up yet. Run every hook,
+    // then exit; do not depend on `main` reaching `whenComplete` below.
+    onStop: () => shutdown.run("stop requested").finally(() => process.exit(0)),
   });
   shutdown.register("control endpoint", () => control.close());
 
