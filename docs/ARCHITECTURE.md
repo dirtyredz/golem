@@ -229,7 +229,63 @@ fight, or read inventory, so there is no vision cost and no per-frame latency. F
 order-of-magnitude estimates at 2026 list prices and should be re-derived once the prompt budget is
 fixed in P2.
 
-## 6. Watching (`src/watch/`)
+## 6. The probe — measuring discoverability (`src/probe/`)
+
+`src/probe/` is **what the project produces**. It measures how far and how fast the agent discovers
+the game's real mechanics, scoring the learned lessons and hazard/affordance tags against known
+ground truth (Minecraft), and emits the QA report. It is one of only two modules allowed to
+un-relabel opaque IDs (the other is `src/watch/`); scoring happens **offline**, never in the agent's
+path.
+
+### 6a. Plateaus are the finding
+
+When the agent stops discovering — most sharply at multi-block ritual structures (Nether portal,
+iron golem, wither) — that plateau is not a failure of the agent, it is the measurement: the
+mechanic is **undiscoverable from in-game information alone**. On EvilEye the same plateau names a
+mechanic a real first-time player cannot find on their own. See `docs/DECISIONS.md` ADR-014.
+
+### 6b. The teaching loop: plateau → affordance → re-run
+
+A gap is closed by adding an **in-game affordance** the agent perceives through the adapter like any
+player — an advancement/achievement nudge, a demonstrated example structure, a hint, an NPC that
+shows it — never by external docs or out-of-band hints. Whether the agent then discovers the
+mechanic tests whether the teaching actually communicates:
+
+```
+   plateau (probe: undiscoverable)  ──▶  add in-game affordance  ──▶  re-run  ──▶  discovered?
+        ▲                                                                              │
+        └───────────────────── no: the affordance doesn't teach ───────────────────────┘
+```
+
+The template is Minecraft's own history: cryptic mechanics were never found by blind play — they
+were disclosed by devs, datamined, and spread by the wiki; Mojang later added the recipe book and
+advancements (≈1.12) to teach in-game what previously required the wiki. See ADR-013.
+
+### 6c. The input boundary — framing vs. answers
+
+What the probe measures is only valid if the agent was never handed the answers. The contamination
+boundary (ADR-012):
+
+- **The bootstrap frame is fair.** The action vocabulary / controls are **interface knowledge**,
+  like a control scheme — legitimately given, because the agent needs its action space defined to
+  act at all. So is the objective/directive (what to want) and the low-level survival appetites
+  (motivation). These are distinct from **game knowledge**, which is not given.
+- **Mechanics, recipes, and structure patterns are never told out-of-band.** The only sanctioned
+  channel for a mechanic is in-game teaching (6b), which arrives through the adapter as perceived
+  game content.
+- One line: tell it the controls and the goal; never tell it the mechanics — teach those in-game.
+
+### 6d. Automation is a discoverable, first-class probe target
+
+The agent is driven to automate (an emergent consequence of the progress-per-effort utility, ADR-015),
+but the **drive to automate is distinct from the ability to automate**. Automation mechanics
+(redstone, hoppers, farms, grinders in Minecraft) must themselves be discovered through in-game
+affordances like any other mechanic. If the agent wants to automate but cannot discover how, that
+plateau is a first-class QA finding: _players will want to escape this grind and the game offers no
+discoverable way to._ Because "minimise toil for a maintained outcome" is a game-agnostic drive, this
+finding transfers directly to EvilEye.
+
+## 7. Watching (`src/watch/`)
 
 Observation is decoupled from the agent loop:
 
@@ -240,7 +296,7 @@ Observation is decoupled from the agent loop:
 
 Watching costs zero tokens and never blocks the agent.
 
-## 7. External interfaces
+## 8. External interfaces
 
 | Interface                                       | Direction  | Notes                                                                                        |
 | ----------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------- |

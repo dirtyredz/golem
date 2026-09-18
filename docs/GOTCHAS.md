@@ -22,6 +22,18 @@ expensive to rediscover.
 - **Hand-coded instincts weaken the benchmark.** Any Minecraft-specific hazard the agent is spared
   from learning goes on the documented list in `src/mc/README.md`. Default empty; every entry is a
   thing the EvilEye run will also not learn on its own.
+- **The "just tell it one thing" trap.** When the agent gets stuck there is a strong pull to whisper
+  it the answer out-of-band so it can reach later content. Every time you do, you bury a QA finding
+  as a hidden assumption and contaminate the benchmark — the plateau _was_ the result (ADR-014). If
+  you must unblock it to test downstream content, add the unblock as an **in-game affordance** (so
+  even the unblock is being tested), never as an out-of-band hint. Fair to tell it: controls and the
+  objective. Never fair: mechanics, recipes, structure patterns. See `docs/DECISIONS.md` ADR-012/013.
+- **The drive to automate is not the ability to automate.** The agent is driven to automate
+  (progress-per-effort utility, ADR-015), but automation mechanics (redstone, hoppers, farms) must
+  be **discovered** through in-game affordances like any other mechanic — never hardcoded. Keep the
+  _drive_ game-agnostic and let the _mechanics_ be discovered: "build farms" as a goal wouldn't
+  transfer to EvilEye and would hand the agent an answer. "Wants to automate but can't discover how"
+  is a first-class probe finding, not a bug.
 
 ## Cost bombs
 

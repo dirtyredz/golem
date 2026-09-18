@@ -3,6 +3,87 @@
 Format: context → decision → rationale → rejected alternatives. All are **proposed** as of
 2026-09-18; none has been exercised by running code yet.
 
+## ADR-015 — Goals are generated, not given — an intrinsic drive stack
+
+- **Context:** A clean room has no quest list and no scripted objectives (that would be external
+  game knowledge, ADR-009/ADR-010). Something still has to make the agent want to do anything, or it
+  stands still and discovers nothing.
+- **Decision:** Goals come bottom-up from a drive stack: (a) hardcoded low-level survival appetites
+  (a health-stat falling → restore it), presented relabeled, never as "hunger"; (b) a
+  curiosity/novelty drive — intrinsic utility for encountering new entities, items, or
+  state-transitions, which is what makes it explore at all; (c) an LLM-authored capability-expansion
+  curriculum — the planner proposes the next goal that is novel-but-achievable given current
+  inventory and skills (Voyager-style self-curriculum); (d) an optional owner objective at the top
+  ("survive and expand capabilities"; for EvilEye, "make progress").
+- **Efficiency / anti-toil drive (a shape of the utility, not a hardcoded goal).** The utility
+  rewards **progress-per-effort** (throughput over time), not task completion, so **automation is an
+  emergent behaviour rather than a named goal**: hand-gathering the 500th unit scores far worse than
+  building a mechanism that produces it passively, driving the agent to "set it up once, harvest
+  forever." Three forces produce it: (a) efficiency in the metric — outcomes per unit time/effort;
+  (b) novelty decay — the 500th identical action yields zero curiosity reward, so grinding collapses
+  and the agent is pushed toward novel actions, including "make this happen without me"; (c)
+  resource bottlenecks — ambitious self-curriculum goals outstrip manual labour, and automation is
+  the solution to "my ambitions outstrip my hands." The drive to automate is game-agnostic and
+  transfers to EvilEye; the mechanics of automation must still be **discovered** (see `docs/GOTCHAS.md`).
+- **Guardrail:** the target is progress-per-effort, **not effort-minimization** — a pure
+  effort-minimiser degenerates to idleness (do nothing = zero effort). Curiosity and the owner
+  objective keep it driven; efficiency only shapes _how_ it pursues goals. Frame the utility as
+  maximise (progress × novelty) ÷ (time × effort).
+- **Rationale:** It doesn't receive goals, it grows them — and the ceiling of that growth is the
+  report. Bottom-up drives transfer to EvilEye unchanged; a quest list would not.
+- **Rejected:** an external quest list / scripted goals — no transfer to EvilEye, and it defeats the
+  clean room. Hardcoding "build farms" as a goal — that is a mechanic, not a drive; it wouldn't
+  transfer and would hand the agent an answer the probe should measure.
+
+## ADR-014 — Discoverability is the measured output; a plateau is a signal, not a failure
+
+- **Context:** The project exists to measure how far and how fast a naive agent uncovers a game's
+  real mechanics. What counts as "success" of a run has to be defined, or a stuck agent looks like a
+  broken one.
+- **Decision:** `src/probe/` measures discovery rate and depth against known ground truth
+  (Minecraft). When the agent cannot discover a mechanic — e.g. a multi-block ritual structure
+  (Nether portal, iron golem, wither) — that plateau **is the finding**: "undiscoverable from
+  in-game information alone."
+- **Rationale:** The plateau is exactly the QA signal the project produces. On EvilEye the same
+  plateau names a mechanic a real first-time player cannot find on their own.
+- **Rejected:** treating "didn't build the wither" as the agent being dumb — that discards the
+  measurement the probe exists to make.
+
+## ADR-013 — The fix for a discoverability gap is in-game teaching, and the agent tests whether it works
+
+- **Context:** Given a plateau (ADR-014), how is a gap closed without contaminating the benchmark?
+  Minecraft's cryptic mechanics were never found by blind play — the Nether portal, wither, and iron
+  golem were disclosed by the devs (dev blogs, snapshot changelogs, Minecon), pulled from game files
+  by dataminers, and propagated by the wiki/community; Mojang later added the recipe book and
+  advancements (≈1.12) specifically to teach in-game what previously required the wiki. EvilEye has
+  no community, wiki, or dev firehose, so anything not teachable in-game is invisible to a fresh
+  player.
+- **Decision:** A gap is closed by adding an **in-game affordance** the agent perceives through the
+  adapter like any player — an advancement/achievement nudge, a demonstrated example structure, a
+  hint, an NPC that shows it — never by external docs or out-of-band hints. Whether the agent then
+  discovers the mechanic tests whether the teaching actually communicates. Test loop: plateau → add
+  in-game affordance → re-run → did discovery happen?
+- **Rationale:** The recipe-book/advancements retrofit is the template: teach inside the game what
+  otherwise needs the wiki. This is the one sanctioned channel for mechanics (ADR-012).
+- **Rejected:** fixing gaps with external documentation or whispered hints — converts a measurement
+  into a given and destroys the benchmark.
+
+## ADR-012 — Framing vs. answers — the contamination boundary for what we may tell the agent
+
+- **Context:** Some things must be told to the agent for it to act at all; others would hand it the
+  answers the probe is supposed to measure. The line between the two has to be explicit.
+- **Decision:** **Fair to tell it** (a real player gets these too): the action vocabulary / controls
+  (interface knowledge, not game knowledge — the agent needs its action space defined to act at all);
+  the objective/directive (what to want, not how); low-level survival appetites (motivation, not
+  method). **Not allowed:** mechanics, recipes, structure patterns, or any answer delivered
+  out-of-band — that converts a measurement into a given and destroys the benchmark. In-game
+  teaching (ADR-013) is the sanctioned channel for mechanics: it arrives through the adapter as
+  perceived game content, exactly where a real player would learn it.
+- **Rationale:** One-line rule: tell it the controls and the goal; never tell it the mechanics —
+  teach those inside the game.
+- **Rejected:** out-of-band recipe/mechanic hints — the fastest way to inflate the calibration score
+  and invalidate the EvilEye report.
+
 ## ADR-011 — Game-agnostic adapter contract so the same agent retargets to EvilEye
 
 - **Context:** golem exists to become a naive-player QA probe for the owner's UE 5.8 game EvilEye.
