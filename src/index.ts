@@ -1,11 +1,13 @@
 /**
  * golem — composition root. Wires the modules together and nothing else.
  *
- * P1 wiring: env → runner (shutdown seam, control endpoint, signals) → the Minecraft body
- * (`agent` face down the stack, `groundTruth` + body hook only to watch) → memory (tags,
- * mortality; per world) → the invariant guard over the agent → the reflex layer → the P0 stand-in
- * walk. Everything above the body receives the GUARDED adapter. The planner, skills, and learning
- * layers plug in here as their phases land.
+ * Wiring (down the stack): env → runner (shutdown seam, control endpoint, signals) → the Minecraft
+ * body (`agent` face down the stack, `groundTruth` + body hook only to watch) → memory (tags,
+ * mortality, episodic outcome log; per world) → the invariant guard over the agent → the reflex layer
+ * → the P3 learning ratchet (owns died/respawned, versions params/skills, reverts, guards) → the P4
+ * optimizer (searches the reflex params, proposes candidates into the ratchet; no LLM) → the P2
+ * planner's event-driven agent loop (only when `ANTHROPIC_API_KEY` is set; else reflex-only).
+ * Everything above the body receives the GUARDED adapter.
  */
 
 import { createMineflayerBundle } from "./mc/mineflayer-adapter.js";
@@ -13,6 +15,7 @@ import { loadMcConfig } from "./mc/config.js";
 import { openMemoryStore } from "./memory/store.js";
 import { openOutcomeLog } from "./memory/outcome-log.js";
 import { startLearningRatchet } from "./learning/ratchet.js";
+import { startOptimizer } from "./optimizer/optimizer.js";
 import { createPlannerClient } from "./planner/client.js";
 import { startAgentLoop, type AgentLoop } from "./planner/loop.js";
 import { Planner } from "./planner/planner.js";
@@ -130,6 +133,28 @@ async function main(): Promise<void> {
   });
   shutdown.register("learning ratchet flush", () => ratchet.persist());
 
+  // The optimizer (P4). No LLM: it reads the outcome log, scores each param-set epoch with the full
+  // progress-per-effort fitness, and PROPOSES the next candidate into the ratchet's candidate slot —
+  // the ratchet still owns trial/accept/revert. Runs reflex-only too (candidates are trialed against
+  // deaths). Driven by a slow timer, never per tick; it only proposes when no candidate is pending.
+  const optimizer = await startOptimizer({
+    outcomeLog,
+    ratchet,
+    baseParams: params.current,
+    dataDir: config.dataDir,
+    worldId: bundle.labels.worldId,
+    log: tagged("[optimizer]"),
+  });
+  const optimizerStepMs = Number(process.env["OPTIMIZER_STEP_MS"] ?? 60_000);
+  const optimizerTimer = setInterval(() => {
+    void optimizer
+      .step()
+      .catch((error: unknown) => log(`optimizer step failed: ${(error as Error).message}`));
+  }, optimizerStepMs);
+  optimizerTimer.unref();
+  shutdown.register("optimizer timer", () => clearInterval(optimizerTimer));
+  shutdown.register("optimizer flush", () => optimizer.persist());
+
   // The planner brain (P2). It authors and selects skills, event-driven, over a bounded context.
   // Without a key George still lives on reflexes; the planner simply does not run.
   const apiKey = process.env["ANTHROPIC_API_KEY"];
@@ -155,6 +180,9 @@ async function main(): Promise<void> {
       lessons: memory.lessons,
       outcomeLog,
       log: tagged("[planner]"),
+      // Per-hour spend hard-stop (P4). 0 = disabled (the shipped default); the owner sets a real cap
+      // after the prompt-caching fix lets a billed run measure per-call cost. See planner/budget.ts.
+      hourlyBudgetUsd: Number(process.env["PLANNER_HOURLY_BUDGET_USD"] ?? 0),
       onDecision: (decision) => ratchet.noteDecision(decision),
       onSkillAuthored: (id, previousSource, newSource) =>
         void ratchet.noteSkillAuthored(id, previousSource, newSource),

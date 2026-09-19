@@ -27,12 +27,28 @@ As of 2026-09-18 nothing is built; this is the trough of decisions the proposal 
   or the guard must read from capabilities. Also EvilEye-dependent: contact attribution in the
   body (feet/head voxel) and "reach = 4.5" in `manipulate.ts` are Minecraft's numbers, on the body
   side where they belong.
-- **[P4] Fitness function shape.** Survival time, deaths/hour, goal progress, resource delta — how
-  weighted, and how to keep the optimizer from learning "stand still in a hole." The knobs it will
-  turn exist now: `REFLEX_PARAM_SCHEMA` (15 params with bounds and steps) via
-  `ReflexParamStore.set`. First candidates from the live runs: `engageHoldMs` (3 s is shorter than
-  a pursuit — engage times out and alternates with avoid before the kill) and `fleeDistance` vs.
-  `fleeHoldMs` (a 12-voxel flee usually times out at 4 s, though it has moved).
+- **[P4 — DONE, ADR-030] Fitness function shape.** Settled: `optimizer/fitness.ts` scores
+  `(progress × novelty) ÷ effort × survivalGate`; standing still scores zero (progress×novelty≈0
+  despite long survival) — tested. Weights live in one `FITNESS_WEIGHTS` object for retuning. The
+  candidate knobs from the live runs (`engageHoldMs`, `fleeDistance`/`fleeHoldMs`) are exactly what
+  the hill-climb walks via `REFLEX_PARAM_SCHEMA` steps. Open follow-ups below.
+- **[P4] Optimizer follow-ups (deferred, not blocking).** (a) **Evolutionary search** — only if the
+  bandit+hill-climb plateaus or the dimension count grows; the README/ADR-030 name it as the escape
+  hatch. (b) **Emit a `throughput` record per epoch** (progress-per-effort + its terms) so the
+  dashboard Stats panel shows it — currently the metric is computed on demand (`optimizer/fitness.ts`,
+  `memory/rates.ts`) but no `throughput` outcome-log kind is written (a cross-package schema change,
+  kept out of the P4 pass — see the dashboard-forward note below). (c) **Tune the optimizer cadence**
+  (`OPTIMIZER_STEP_MS`, `minTrialDecisions`, `banditMinPulls`) against a real 24-hour run.
+- **[P4] Vector retrieval — DEFERRED (keyword is adequate).** Keyword top-K (`memory/retrieval.ts`)
+  matches opaque ids and words cleanly and P4 added no evidence it is too weak; adding an embedding
+  dependency now would be speculative. Revisit only if retrieval quality is shown to block a phase.
+- **[P4] Wire a live reflection-compaction job.** The mechanism is built (`memory/compaction.ts` +
+  `OutcomeLog.prune`), but nothing calls it on a live run yet. Add a slow periodic pass (behind the
+  ratchet's/optimizer's active seq windows) that runs `compactInto`, ideally with a planner-backed
+  distiller for richer lessons (the seam takes an injected `Distiller`; the default is non-LLM).
+- **[P4] Set the real per-hour spend cap.** `PLANNER_HOURLY_BUDGET_USD` ships at 0 (off). After the
+  first billed run measures per-call cost (note: caching is a no-op on Haiku 4.5 below its 4096-token
+  floor, ADR-028), the owner sets a real ceiling.
 - **[P2] Adapter wire protocol.** The contract types are already plain JSON (ADR-016), so only
   the framing is open: JSON over WebSocket, request ids for `act`/`observe`, event fan-out. Define
   it early enough that `src/mc/` can be tested through it too, so the two implementations cannot
@@ -85,18 +101,21 @@ outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
   (`src/memory/outcome-log-types.ts`) with a machine-readable shape (subject skill/param_set, from→to
   opaque version, trigger, fitness before/after) for the Decisions and Logs panels; the dashboard
   model reconciled to it by re-export (ADR-026/027).
-- **[P4] Full fitness function (deferred from P3).** P3 ships only a _minimal_ deaths-based epoch
-  fitness (`src/learning/fitness.ts`: survival ticks + death count) — enough for revert-on-regression
-  and the spiral guard. The weighted progress/novelty/resource-delta fitness the optimizer needs is
-  P4 (see the P4 fitness-shape item above); when it lands, the ratchet's regression check should read
-  it rather than the minimal one.
+- **[P4] Full fitness function — DONE (ADR-030).** `src/optimizer/fitness.ts` is the weighted
+  progress/novelty/effort fitness, reusing `src/learning/fitness.ts` for the survival half. **Open:**
+  the ratchet's revert-on-regression still reads the _minimal_ deaths-based signal (the safety net),
+  while the optimizer's rich fitness drives the search direction — a deliberate split (ADR-030). If a
+  future run shows the deaths-only revert is too coarse, feed the rich score into
+  `regression.ts` too.
 - **[P5] Structured discovery output.** `src/probe/` emits the QA **report** as prose; the Stats
   panel needs a machine-readable `discovery` record too (category, discovered/total, first-discovery
   tick, deaths-to-discover) so discovery-rate can be plotted, not just read.
-- **[P4] Throughput / progress-per-effort metric.** The optimizer's fitness inputs are close, but
-  ADR-015's utility — (progress × novelty) ÷ (time × effort) — is not emitted as a metric. Define
-  the numerator (a progress signal) and denominator (effort = wall time + token cost + action count)
-  and emit a `throughput` record per epoch for the Stats panel.
+- **[P4] Throughput / progress-per-effort metric — computed, not yet emitted.** ADR-015's utility is
+  now a concrete pure function (`src/optimizer/fitness.ts`: progress = skills-done + lessons + goals;
+  effort = wall + tokens + actions), and decisions/deaths-per-hour are read off the log
+  (`src/memory/rates.ts`). **Open:** emit a `throughput` outcome-log record per epoch so the Stats
+  panel plots it — a new record kind is a cross-package schema change (dashboard reconciles by
+  re-export, ADR-026), kept out of the P4 pass; add it alongside the dashboard panel wiring.
 - **[P7] Live sample lane — cost half done, vitals still open.** The dashboard (a file reader) now
   derives the cumulative-`costUsd` half of `stat_sample` from `decision` records
   (`src/dashboard/server/cost-sample-source.ts`, ADR-026). The **current vitals + resource counts**

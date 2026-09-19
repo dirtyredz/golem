@@ -74,15 +74,16 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 
 ## Skills and planner
 
-| Capability                                                                  | Status                                                                                                                                                                | Phase |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| Skill loader, sandboxed executor with timeout, signature index              | done — `src/skills/loader.ts` / `executor.ts` / `signature.ts`; hard timeout + capability-limited ctx, true VM/worker isolation deferred                              | P2    |
-| Voyager-style author → run → rewrite-on-error → store loop                  | done — `src/skills/retry.ts` + `src/planner/planner.ts` (`repairSkill`); bootstrap `data/skills/wander.mjs` ships                                                     | P2    |
-| Event-driven planner triggers (goal reached / failed / novel / periodic)    | done — `src/planner/triggers.ts`; live-verified firing on bootstrap                                                                                                   | P2    |
-| Bounded-context prompt assembly to a fixed token budget                     | done — `src/planner/prompt.ts`, pure function (ADR-006); tested                                                                                                       | P2    |
-| Prompt caching on system prompt + skill signatures                          | proposed                                                                                                                                                              | P2    |
-| Model routing: Haiku/Sonnet default, Opus on hard-moment trigger            | done — `src/planner/planner.ts`; Haiku default / Sonnet on 3 consecutive failures, both from env (ADR-023); real-call verification pending a workspace-scoped API key | P2    |
-| Reflection: compact episodic window → lessons; propose new rules/dimensions | proposed                                                                                                                                                              | P4    |
+| Capability                                                                  | Status                                                                                                                                                                  | Phase |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| Skill loader, sandboxed executor with timeout, signature index              | done — `src/skills/loader.ts` / `executor.ts` / `signature.ts`; hard timeout + capability-limited ctx, true VM/worker isolation deferred                                | P2    |
+| Voyager-style author → run → rewrite-on-error → store loop                  | done — `src/skills/retry.ts` + `src/planner/planner.ts` (`repairSkill`); bootstrap `data/skills/wander.mjs` ships                                                       | P2    |
+| Event-driven planner triggers (goal reached / failed / novel / periodic)    | done — `src/planner/triggers.ts`; live-verified firing on bootstrap                                                                                                     | P2    |
+| Bounded-context prompt assembly to a fixed token budget                     | done — `src/planner/prompt.ts`, pure function (ADR-006); tested                                                                                                         | P2    |
+| Prompt caching on system prompt + skill signatures                          | mechanism done — breakpoint on the stable prefix, shared by decide/repair (`planner/caching.ts`); NO-OP on Haiku 4.5 below its 4096-token cache floor (ADR-028/GOTCHAS) | P2/P4 |
+| Per-hour spend HARD STOP + decisions/hour trend                             | done (P4) — `planner/budget.ts` (`PLANNER_HOURLY_BUDGET_USD`, default 0=off, tested); `memory/rates.ts` reads decisions/deaths per hour off the log (ADR-029)           | P4    |
+| Model routing: Haiku/Sonnet default, Opus on hard-moment trigger            | done — `src/planner/planner.ts`; Haiku default / Sonnet on 3 consecutive failures, both from env (ADR-023); real-call verification pending a workspace-scoped API key   | P2    |
+| Reflection: compact episodic window → lessons; propose new rules/dimensions | mechanism done (P4) — `memory/compaction.ts` (injected distiller, non-LLM default) + `OutcomeLog.prune`; live periodic-reflection wiring deferred (BACKLOG)             | P4    |
 
 ## Memory (`src/memory/`)
 
@@ -92,8 +93,9 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 | Hazard / threat tag store with evidence, persisted per world (`tags.ts`, `hazard-learning.ts`, `store.ts`) | done — P1                                                                                                                 | P1    |
 | Mortality learner — the fatal-stat anchor from `statsAtDeath` (`mortality.ts`, ADR-017)                    | done — anchor appeared live after two deaths (confidence 0.67)                                                            | P1    |
 | Semantic lessons store                                                                                     | done — `src/memory/lessons.ts`; opaque text + confidence + supersedes, folded into `memory.json` v2 (v1 files still load) | P2    |
-| Top-K retrieval (keyword first; vector later)                                                              | done — `src/memory/retrieval.ts`, keyword only; vector deferred to P4                                                     | P2    |
-| Compaction: discard raw events after they are distilled                                                    | proposed                                                                                                                  | P4    |
+| Top-K retrieval (keyword first; vector later)                                                              | done — `src/memory/retrieval.ts`, keyword only; **vector retrieval deferred** (keyword adequate at P4 — BACKLOG)          | P2    |
+| Compaction: discard raw events after they are distilled                                                    | mechanism done — `src/memory/compaction.ts` distils + `outcome-log.ts` `prune`; retrieval intact, tested (P4)             | P4    |
+| Decisions/deaths-per-hour rate metrics over the log                                                        | done — `src/memory/rates.ts`, pure reads over `decision`/`died` records; trend slope helper (P4)                          | P4    |
 
 ## Learning loop (`src/learning/`)
 
@@ -110,11 +112,12 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 
 ## Optimizer (`src/optimizer/`)
 
-| Capability                                                 | Status   | Phase |
-| ---------------------------------------------------------- | -------- | ----- |
-| Fitness function over the outcome log                      | proposed | P4    |
-| Bandit over discrete candidate param sets                  | proposed | P4    |
-| Hill-climb on continuous params; evolutionary if warranted | proposed | P4    |
+| Capability                                                                                       | Status                                                                                                      | Phase |
+| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- | ----- |
+| Fitness function over the outcome log                                                            | done — `optimizer/fitness.ts`, progress-per-effort (ADR-015/030); standing still scores zero, tested        | P4    |
+| Bandit over discrete candidate param sets                                                        | done — `optimizer/bandit.ts` (UCB1) over `optimizer/candidates.ts` strategy presets, tested                 | P4    |
+| Hill-climb on continuous params; evolutionary if warranted                                       | done — `optimizer/hillclimb.ts` (coordinate ascent by schema step); evolutionary deferred (BACKLOG), tested | P4    |
+| Proposes candidates into the P3 ratchet (no accept/revert of its own); search persists per world | done — `optimizer/optimizer.ts` + `optimizer-store.ts`; proposes only when no trial pending (ADR-030)       | P4    |
 
 ## Probe (`src/probe/`)
 

@@ -18,6 +18,7 @@ import { executeSkill } from "../skills/executor.js";
 import { readSkillSource, writeSkill } from "../skills/loader.js";
 import { runWithRepair, type Repair } from "../skills/retry.js";
 import type { SignatureIndex } from "../skills/signature.js";
+import { createHourlyBudget } from "./budget.js";
 import type { Planner, PlannerAction } from "./planner.js";
 import { isHardMoment, NoveltyTracker, PERIODIC_REFLECTION_MS } from "./triggers.js";
 
@@ -43,6 +44,15 @@ export interface AgentLoopOptions {
    * source it replaced (null for a brand-new skill), so the ratchet can version it.
    */
   readonly onSkillAuthored?: (id: string, previousSource: string | null, newSource: string) => void;
+  /**
+   * Per-hour planner spend cap in USD (P4 cost hardening). When the trailing-hour cost reaches it, the
+   * loop halts planner calls — George runs reflex-only — until the window rolls. 0 (the default)
+   * disables the cap; the owner sets a real value after the caching fix lets a run measure per-call
+   * cost. See `budget.ts`.
+   */
+  readonly hourlyBudgetUsd?: number;
+  /** Injectable clock for the budget window (tests); defaults to `Date.now`. */
+  readonly now?: () => number;
 }
 
 export interface AgentLoop {
@@ -69,6 +79,9 @@ export function startAgentLoop(options: AgentLoopOptions): AgentLoop {
   const maxRetries = options.maxRetries ?? 2;
   const timeoutMs = options.skillTimeoutMs ?? 60_000;
   const minIntervalMs = options.minDecisionIntervalMs ?? 8_000;
+  const now = options.now ?? Date.now;
+  const budget = createHourlyBudget(options.hourlyBudgetUsd ?? 0, undefined, now);
+  let budgetTripped = false;
 
   const novelty = new NoveltyTracker();
   const recentFailures: string[] = [];
@@ -114,6 +127,7 @@ export function startAgentLoop(options: AgentLoopOptions): AgentLoop {
       hard: isHardMoment(consecutiveFailures),
     });
     outcomeLog.append("decision", payload, req.snapshot?.tick ?? lastTick);
+    budget.record(payload.costUsd);
     log(
       `repair ${req.skillId}: ${code ? "authored" : "gave up"} ` +
         `(${payload.tokens.input}+${payload.tokens.output} tok, $${payload.costUsd.toFixed(5)})`,
@@ -199,6 +213,30 @@ export function startAgentLoop(options: AgentLoopOptions): AgentLoop {
 
   async function cycle(): Promise<void> {
     if (busy || stopped || pending === null || !agent.isAlive()) return;
+    // Cost hard-stop: if the trailing-hour planner spend has hit the cap, do not spend on a decision.
+    // Leave the trigger pending and re-arm once the window frees; the reflex layer keeps George alive.
+    if (budget.overBudget()) {
+      const wait = Math.min(budget.msUntilUnder(), 60_000);
+      if (!budgetTripped) {
+        budgetTripped = true;
+        log(
+          `hourly planner budget $${budget.limitUsd.toFixed(2)} reached ` +
+            `($${budget.spentLastHour().toFixed(4)} spent in last hour) — planner halted, ` +
+            `reflex-only until the window rolls (~${Math.ceil(wait / 1000)}s)`,
+        );
+      }
+      if (timer === null && !stopped) {
+        timer = setTimeout(
+          () => {
+            timer = null;
+            void cycle();
+          },
+          Math.max(wait, minIntervalMs),
+        );
+      }
+      return;
+    }
+    budgetTripped = false;
     const trigger = pending;
     pending = null;
     busy = true;
@@ -220,6 +258,7 @@ export function startAgentLoop(options: AgentLoopOptions): AgentLoop {
       });
       everDecided = true;
       outcomeLog.append("decision", decision.payload, snapshot.tick);
+      budget.record(decision.payload.costUsd);
       options.onDecision?.(decision.payload);
       currentGoal = decision.payload.goal;
       const t = decision.payload.tokens;

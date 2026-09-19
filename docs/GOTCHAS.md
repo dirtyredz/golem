@@ -69,7 +69,21 @@ expensive to rediscover.
 - **The world is its own memory.** Do not cache spatial state in the prompt or in lessons; re-query
   the adapter. Stale positions cause pathing into things that moved.
 - **Reflection compacts and discards.** If the episodic log is ever loaded wholesale into a prompt,
-  the bounded-context guarantee is gone.
+  the bounded-context guarantee is gone. P4 ships the mechanism (`src/memory/compaction.ts` distils a
+  raw window into lessons; `OutcomeLog.prune` drops the flushed raw records from memory — the on-disk
+  JSONL is append-only and untouched). **Only prune BEHIND any active fitness window** (the ratchet's
+  `seqAtCandidate`, the optimizer's `seqAtProposal`) or you cut the window a live epoch is scoring.
+- **Prompt caching is a NO-OP below the model's minimum cacheable prefix — and Haiku 4.5's floor is
+  4096 tokens (ADR-028).** golem's whole point is a ~1.7K-token bounded prompt (ADR-006), which is far
+  below that floor, so on the default `PLANNER_MODEL=claude-haiku-4-5` the `cache_control` breakpoint
+  is silently ignored (`cache_creation_input_tokens: 0`; a live run showed `cached: 56` of ~1772).
+  This is **not** a bug in the breakpoint placement (`planner/caching.ts` marks the stable prefix
+  correctly). Do NOT "fix" it by padding the prompt to 4096 tokens — that defeats the bounded-context
+  cost win and inflates every call. Caching engages on its own on a lower-floor model (Sonnet 5 =
+  1024, Opus 5 = 512 tokens); whether to switch is an owner model-choice/cost tradeoff. On Haiku, the
+  cost valve is the per-hour hard stop (`PLANNER_HOURLY_BUDGET_USD`), not caching. When touching
+  anything Anthropic/caching, verify the per-model floor against the SDK docs — the minimum is not
+  monotonic across generations.
 
 ## Planner, skills, and the outcome log (P2)
 

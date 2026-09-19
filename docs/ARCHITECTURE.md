@@ -167,10 +167,16 @@ below it, and each is invoked only when the one below cannot handle the situatio
 
 ### Layer 4 — Optimizer (`src/optimizer/`)
 
-- Reads the outcome log, computes a fitness score per param-set epoch (survival time, deaths/hour,
-  goal progress, resource delta), and searches the param space with a cheap method: a bandit over
-  discrete candidates first, hill-climb on continuous values later, evolutionary only if the
-  dimension count justifies it. Zero AI credits.
+- **Built (P4, ADR-030).** Reads the outcome log, computes the full progress-per-effort fitness per
+  param-set epoch (`fitness.ts`: `(progress × novelty) ÷ effort × survivalGate` — ADR-015; standing
+  still scores zero), and searches the param space cheaply: a **UCB1 bandit** (`bandit.ts`) over
+  discrete strategy presets (`candidates.ts`) first, then **coordinate hill-climb** (`hillclimb.ts`)
+  on the continuous values; evolutionary is deferred. Search state persists per world
+  (`optimizer-store.ts`). Zero AI credits (no LLM; the clean-room lint override covers the folder).
+- **It proposes, the ratchet decides.** The optimizer writes only into the **P3 ratchet's candidate
+  slot** (`setParamCandidate`), and only when no candidate is pending, so it never clobbers a trial;
+  the ratchet (§3) still owns trial/accept/revert and the death-spiral net. `optimizer.step()` runs on
+  a slow timer in the composition root, never per tick.
 - Division of labour with the planner: **the LLM proposes new rules and dimensions; the optimizer
   sets the values.**
 
@@ -268,11 +274,22 @@ pure, bounded assembly (cached frame + capped skill signatures as the stable pre
 snapshot + goal + last-N failures + top-K lessons), so the per-call **token** count is flat by
 construction regardless of run length — `test/planner-prompt.test.ts` proves it does not grow with
 history. Per-call **cost** is computed on every `decision` record from a model→rate table
-(`src/planner/pricing.ts`; Haiku $1/$5, Sonnet $2/$10 per MTok in/out, cache read ≈0.1×). The dollar
-rows above will be re-derived from the first **billed** run: the bounded live check confirmed the
-planner fires event-driven and issues well-formed requests with the clean tool set, but the org's
-API key is not workspace-scoped, so real token/cost numbers await a workspace-scoped key /
-`ANTHROPIC_WORKSPACE_ID` (see `docs/GOTCHAS.md`).
+(`src/planner/pricing.ts`; Haiku $1/$5, Sonnet $2/$10 per MTok in/out, cache read ≈0.1×).
+
+**P4 re-derives the cost model honestly around prompt caching (ADR-028).** The "cached" rows are the
+subtle part: caching is a prefix match (`tools → system → messages`) and the breakpoint is placed
+correctly on the stable prefix (`planner/caching.ts`), **but Anthropic silently declines to cache a
+prefix below a per-model floor, and that floor is 4096 tokens for Claude Haiku 4.5** — the default
+planner model. golem's prompt is ~1.7K tokens by design (§4, ADR-006), far below 4096, so **on Haiku
+the cache is a no-op** (`cache_read ≈ 0`; the observed `cached: 56`). Do **not** assume a cache
+discount on Haiku at this prompt size, and do **not** pad the prompt to clear the floor (it would
+defeat the bounded-context win). Caching engages automatically on a lower-floor model (Sonnet 5 =
+1024, Opus 5 = 512) — a model-choice lever, not a code change. Because caching cannot help on Haiku
+here, the effective cost valve is the **per-hour spend hard stop** (`planner/budget.ts`,
+`PLANNER_HOURLY_BUDGET_USD`, ADR-029) — off by default until a billed run measures per-call cost. The
+dollar rows above will still be re-derived from the first **billed** run, which also awaits a
+workspace-scoped key / `ANTHROPIC_WORKSPACE_ID` (see `docs/GOTCHAS.md`). Decisions-per-hour (which
+should stay flat/declining) is a pure read over `decision` records (`memory/rates.ts`).
 
 ## 6. The probe — measuring discoverability (`src/probe/`)
 

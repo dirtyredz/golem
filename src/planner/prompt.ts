@@ -134,12 +134,21 @@ export function summariseSnapshot(snapshot: Snapshot): string {
   return lines.join("\n");
 }
 
+/**
+ * The stable, cacheable system prefix: the fixed frame plus the sorted-and-capped skill signatures.
+ * This is the prompt's only cached region (it changes only when a skill is authored), shared by
+ * `assemblePrompt` and `assembleRepairPrompt` so the two cannot drift.
+ */
+export function cachedSystemBlocks(signatures: readonly SkillSignature[]): SystemBlock[] {
+  return [
+    { text: FRAME, cache: true },
+    { text: signaturesBlock(signatures), cache: true },
+  ];
+}
+
 /** Assemble the prompt. Deterministic and bounded in every dimension. */
 export function assemblePrompt(input: PromptInput): AssembledPrompt {
-  const system: SystemBlock[] = [
-    { text: FRAME, cache: true },
-    { text: signaturesBlock(input.signatures), cache: true },
-  ];
+  const system = cachedSystemBlocks(input.signatures);
 
   const goal = input.goal ? clip(input.goal) : "(none yet — choose one)";
   const failures = input.recentFailures
@@ -184,10 +193,7 @@ export interface RepairPromptInput {
 
 /** The bounded prompt for one Voyager repair attempt. Pure, like `assemblePrompt`. */
 export function assembleRepairPrompt(input: RepairPromptInput): AssembledPrompt {
-  const system: SystemBlock[] = [
-    { text: FRAME, cache: true },
-    { text: signaturesBlock(input.signatures), cache: true },
-  ];
+  const system = cachedSystemBlocks(input.signatures);
   const code = input.previousCode
     ? input.previousCode.slice(0, REPAIR_CODE_CAP) +
       (input.previousCode.length > REPAIR_CODE_CAP ? "\n// …truncated" : "")

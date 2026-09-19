@@ -89,6 +89,21 @@ checks green, the live death-spiral confirmation left to the orchestrator (ADR-0
 - Cost hardening: per-hour token budget with a hard stop; decisions-per-hour trend on the outcome
   log should be flat or declining.
 - **Done when:** a 24-hour unattended run stays under the budget and deaths/hour trend down.
+- **Status: built (mechanisms), the 24-hour run is the open acceptance.** `src/optimizer/` implements
+  the full progress-per-effort fitness (`fitness.ts` — standing still scores zero, ADR-030), a UCB1
+  bandit over strategy presets (`bandit.ts` + `candidates.ts`), coordinate hill-climb (`hillclimb.ts`),
+  per-world search persistence (`optimizer-store.ts`), and the orchestrator (`optimizer.ts`) that
+  **proposes candidates into the P3 ratchet** and never reimplements accept/revert. **Cost hardening:**
+  a configurable per-hour USD spend hard-stop (`planner/budget.ts`, `PLANNER_HOURLY_BUDGET_USD`,
+  default 0 = off until the caching fix lets a run measure real cost — ADR-029), decisions/deaths-per-
+  hour read off the log (`memory/rates.ts`), and the **prompt-caching finding**: the breakpoint is
+  correct, but caching is a no-op on Haiku 4.5 below its 4096-token cache floor (ADR-028/GOTCHAS).
+  **Compaction:** `memory/compaction.ts` distils a raw window into lessons and prunes it from the
+  in-memory log (`OutcomeLog.prune`) without losing retrievable lessons; **vector retrieval is
+  deferred** (keyword retrieval is adequate — BACKLOG). All checks green, 90 unit tests. Left to the
+  orchestrator: the live cached>0 confirmation and the 24-hour unattended run (both spend real tokens);
+  wiring a periodic reflection job that calls `compactInto` on a live run is the remaining integration
+  step (the mechanism + prune seam are in place).
 
 ## P5 — Calibration probe on Minecraft
 

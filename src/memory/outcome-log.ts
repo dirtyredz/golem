@@ -32,6 +32,14 @@ export interface OutcomeLog {
   all(): readonly OutcomeRecord[];
   /** Write everything appended since the last flush; append-only, never rewrites. */
   flush(): Promise<void>;
+  /**
+   * Drop already-FLUSHED records with `seq < beforeSeq` from the in-memory set, so the raw episodic
+   * window does not grow unbounded once reflection has distilled it into lessons (docs/GOTCHAS.md
+   * "Reflection compacts and discards"). The on-disk JSONL is untouched (append-only); un-flushed
+   * records are never dropped. Callers must prune only BEHIND any active fitness window (the ratchet's
+   * `seqAtCandidate`, the optimizer's `seqAtProposal`). Returns how many records were dropped.
+   */
+  prune(beforeSeq: number): number;
 }
 
 export interface OutcomeLogOptions {
@@ -98,6 +106,16 @@ export async function openOutcomeLog(options: OutcomeLogOptions): Promise<Outcom
       await mkdir(dirname(filePath), { recursive: true });
       await appendFile(filePath, lines, "utf8");
       flushedCount = records.length;
+    },
+    prune(beforeSeq: number): number {
+      let removed = 0;
+      // Only drop records already on disk (removed < flushedCount) and below the cutoff.
+      while (records.length > 0 && records[0]!.seq < beforeSeq && removed < flushedCount) {
+        records.shift();
+        removed += 1;
+      }
+      flushedCount -= removed;
+      return removed;
     },
   };
 }

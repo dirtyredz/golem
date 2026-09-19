@@ -1,11 +1,12 @@
 # STRUCTURE — golem code-shape map
 
-Status: **P0, P1, and P2 built** (`adapter/` types + label table + navigation costs, `mc/` body with
+Status: **P0–P4 built** (`adapter/` types + label table + navigation costs, `mc/` body with
 the P1 actions, `reflex/` rules + invariants + layer, `memory/` tags + mortality + episodic outcome
-log + lessons + retrieval, `skills/` loader/executor/signatures/repair, `planner/` client/prompt/
-routing/loop, `watch/` viewport, `runner/` lifecycle, `dashboard/` built + wired to real data, `learning/` the P3
-ratchet); `optimizer/` and `probe/` are still README stubs. This file is the intended shape;
-`docs/ARCHITECTURE.md` explains how the pieces work together and why.
+log + lessons + retrieval + compaction + rate metrics, `skills/` loader/executor/signatures/repair,
+`planner/` client/prompt/routing/loop + caching helper + spend budget, `watch/` viewport, `runner/`
+lifecycle, `dashboard/` built + wired to real data, `learning/` the P3 ratchet, `optimizer/` the P4
+fitness + bandit + hill-climb feeding the ratchet); `probe/` is still a README stub. This file is the
+intended shape; `docs/ARCHITECTURE.md` explains how the pieces work together and why.
 
 Last full review: never
 
@@ -26,7 +27,7 @@ outcomes, failures) flows **up**. Everything above the adapter is game-agnostic 
 | 1. Planner       | `src/planner/`                                        | Decide goals, author/repair skills, reflect on failures. Assembles a bounded-context prompt each call. The **only** module with an LLM client; it has no web, filesystem, or decompile tools — only skill authoring. **Built (P2, ADR-022/023).**                                                                                                                                                                         | Rare, event-driven, LLM tokens |
 | 2. Skill library | `src/skills/` (runtime) and `data/skills/` (authored) | Reusable JS code the planner writes **against the adapter API**; executed under a sandbox+timeout, not reasoned about. Loader / signature index / executor / Voyager repair loop. **Built (P2).**                                                                                                                                                                                                                         | Seconds, free                  |
 | 3. Reflex        | `src/reflex/`                                         | Deterministic survival & combat rules over adapter events and a periodic threat scan — flee reacts to damage, not a known health bar (mortality is learned, ADR-017); rules return intents, the layer arbitrates by priority and dispatches with `preempt`; driven by one typed param schema and two immutable hard invariants enforced as a guard over the adapter + the pushed cost table. **Built (P1, ADR-020/021).** | Milliseconds, free             |
-| 4. Optimizer     | `src/optimizer/`                                      | Tunes reflex params against a fitness function (bandit / hill-climb / evolutionary). No LLM.                                                                                                                                                                                                                                                                                                                              | Background, free               |
+| 4. Optimizer     | `src/optimizer/`                                      | Tunes reflex params against a progress-per-effort fitness (UCB1 bandit over presets → hill-climb); PROPOSES candidates into the P3 ratchet's slot, never accepts/reverts. No LLM. **Built (P4, ADR-030).**                                                                                                                                                                                                                | Background, free               |
 | Adapter          | `src/adapter/`                                        | The game-agnostic contract (`GameAdapter`): bounded pull snapshot + push events over opaque ids, the action vocabulary (`navigate`, `break`, `place`, `interact`, `attack`, `combine`, …), the pushed navigation cost table, capability declaration, and the relabeling table. **See `docs/ADAPTER.md`.**                                                                                                                 | —                              |
 | Minecraft body   | `src/mc/`                                             | The Mineflayer implementation of the adapter: connection/reconnect/respawn, the relabeled snapshot, the actions (locomotion, combat, manipulation) with the learned-hazard cost table on the pathfinder, the event bridge, the string audit. The only place Minecraft vocabulary exists. **Built (P0 + P1); one file per responsibility, see `src/mc/README.md`.**                                                        | —                              |
 
@@ -50,7 +51,7 @@ index.ts
   ├─ planner ──▶ memory (retrieve), skills (author/run), adapter (snapshot types only)
   ├─ skills ──▶ adapter (actions + observations), reflex (primitives: flee/engage)
   ├─ reflex ──▶ adapter (events + actions + navigation costs), memory (tags, mortality, hazard learning)
-  ├─ optimizer ──▶ reflex (params only), memory (fitness inputs)
+  ├─ optimizer ──▶ reflex (params only), memory (fitness inputs), learning (fitness reuse + PROPOSES into the ratchet's candidate slot)
   ├─ learning ──▶ memory (outcome log I/O + types), reflex (params: candidate/last-good swap), adapter (event + barrel types only)
 
   ├─ probe ──▶ memory (lessons), adapter (label table — un-relabel privileged, with watch + dashboard)
@@ -104,13 +105,13 @@ Rules that keep the shape honest:
 
 ## Layout
 
-- `src/planner/` — LLM planner (the only Anthropic-SDK importer), one file per responsibility: `client` (the clean skill-authoring tool set + SDK client), `pricing` (per-call token→cost), `prompt` (the PURE bounded-context assembly), `triggers` (novelty + hard-moment), `planner` (`decide` / `repairSkill`), `loop` (the event-driven agent control loop that replaced the P0 walk). No external-knowledge tools by construction (ADR-022)
+- `src/planner/` — LLM planner (the only Anthropic-SDK importer), one file per responsibility: `client` (the clean skill-authoring tool set + SDK client), `pricing` (per-call token→cost), `prompt` (the PURE bounded-context assembly; `cachedSystemBlocks` builds the stable prefix), `caching` (the cache-breakpoint translation shared by `decide`/`repairSkill`, ADR-028), `budget` (the per-hour spend hard-stop, ADR-029), `triggers` (novelty + hard-moment), `planner` (`decide` / `repairSkill`), `loop` (the event-driven agent control loop that replaced the P0 walk; enforces the budget). No external-knowledge tools by construction (ADR-022)
 - `src/skills/` — skill library runtime, one file per responsibility: `signature` (the skill contract + `SignatureIndex`), `loader` (load/write `data/skills/*.mjs`), `executor` (sandbox + hard timeout), `retry` (the Voyager author/repair loop)
 - `src/reflex/` — deterministic reflex layer: `params` (the one typed schema + store), `rule` (intent / rule types + priorities), `flee-point` (shared geometry), `reflex-layer` (subscribe, scan, learn, push costs, arbitrate, dispatch). Sub-homes, one responsibility each:
   - `src/reflex/rules/` — one reactive rule per file (`flee-under-damage`, `flee-low-vital`, `avoid-radius`, `engage-retreat`); each returns an intent, never acts
   - `src/reflex/invariants/` — the hard invariants as fixed code: `lethal-contact` (tags → `NavigationCosts`), `underfoot` (pure geometry), `guard` (the frozen adapter decorator that enforces both)
-- `src/optimizer/` — parameter tuning against a fitness function (bandit / hill-climb / evolutionary); no LLM
-- `src/memory/` — external memory, opaque ids only: `tags` (hazard/threat tag store + read face), `hazard-learning` (event → tag with the evidence rule), `mortality` (the learned fatal-stat anchor), `store` (per-world `memory.json`, tags + mortality + lessons), `outcome-log-types` (the append-only episodic schema — pure types, the cross-module + dashboard contract, no `node` deps), `outcome-log` (the JSONL file I/O over that schema), `lessons` (semantic lessons store), `retrieval` (top-K keyword retrieval)
+- `src/optimizer/` — parameter tuning against a fitness function (bandit / hill-climb / evolutionary); no LLM. One file per responsibility: `fitness` (the pure progress-per-effort score over the outcome log), `candidates` (the discrete strategy-preset arms), `bandit` (UCB1), `hillclimb` (pure coordinate ascent), `optimizer` (the orchestrator that proposes into the ratchet), `optimizer-store` (per-world `optimizer.json` search state)
+- `src/memory/` — external memory, opaque ids only: `tags` (hazard/threat tag store + read face), `hazard-learning` (event → tag with the evidence rule), `mortality` (the learned fatal-stat anchor), `store` (per-world `memory.json`, tags + mortality + lessons), `outcome-log-types` (the append-only episodic schema — pure types, the cross-module + dashboard contract, no `node` deps), `outcome-log` (the JSONL file I/O over that schema, incl. `prune` for compaction), `lessons` (semantic lessons store), `retrieval` (top-K keyword retrieval), `compaction` (reflection: distil a raw window → lessons → discard, P4), `rates` (decisions/deaths-per-hour analytics over the log, P4)
 - `src/learning/` — the ratchet, one responsibility per file: `constants` (the named tunables — `DEATH_SPIRAL_K`, epoch size, stuck thresholds), `fitness` (minimal deaths-based epoch fitness from the outcome log), `versions` (the generic last-good/candidate `VersionStore<T>`), `regression` (revert-on-regression decision), `spiral` (the death-spiral guard), `stuck` (the no-progress detector), `ratchet-store` (per-world `ratchet.json` persistence), `ratchet` (the orchestrator: subscribes to `died`/`respawned`, drives the guards, reverts params/skills, raises `rethink`)
 - `src/adapter/` — world-abstraction / label-stripping adapter: the game-agnostic observation+action contract and relabeling table (Mineflayer today, EvilEye harness later). One file per face: `ids`, `geometry`, `observation`, `teaching`, `actions`, `events`, `capabilities`, `navigation` (the pushed cost table), `adapter`, barrel `index`; privileged `labels` (minter type), `groundtruth` (reverse view type) and `label-table` (the shared minter + reverse-view implementation, game-agnostic, persisted per world) outside the barrel. **Deliberately flat at 13 files:** each is one face of a single contract and the EvilEye harness reads it as one page; a sub-folder per face would be nesting without a responsibility
 - `src/mc/` — Mineflayer implementation of the adapter, one file per responsibility: `config` (env), `session` (connect / reconnect / respawn / plugin load), `world-id`, `handles` (session-scoped entity handles), `perception` (game state → opaque readings), `observe` (snapshot builder), `events` (bot events → adapter events, contact attribution, the string audit), `string-filter` (the audit + `relabelText`), `capabilities`, `mineflayer-adapter` (the `GameAdapter` composition + bundle factory). Sub-home:
@@ -155,16 +156,14 @@ Small so far. Watch for these as the phases land (see `docs/ROADMAP.md`):
   adapter boundary is the benchmark; a leak is a correctness bug, not a style issue.
 - `planner/` prompt assembly must stay a pure function of (snapshot, goal, retrieved) → prompt, or
   the bounded-context guarantee quietly erodes.
-- **[P2, from the P2 push review — abstraction lens]** three small DRY seams in `planner/` worth a
-  cheap extraction before they drift: the cached-system-prefix build is inlined twice in
-  `planner/prompt.ts` (`assemblePrompt` / `assembleRepairPrompt`) and the cache-breakpoint
-  translation twice in `planner/planner.ts` (`decide` / `repairSkill`) — factor a
-  `cachedSystemBlocks(signatures)` / `toCachedSystemParam(system)` helper; and the `skill_run`
-  outcome-log record (the dashboard contract, ADR-024) is constructed twice in `planner/loop.ts`
-  (the `use_skill` path and the `runWithRepair` `onRun` callback) — extract one `logSkillRun(...)`
-  closure so a new field can't be added to one site and forgotten in the other. Also `src/index.ts`
-  header comment still says "P1 wiring … layers plug in as phases land" — stale now that P2 is wired;
-  update to describe the current planner/agent-loop wiring. All cosmetic/DRY, no behaviour change.
+- **[P2 abstraction-lens — mostly resolved in P4]** The cached-system-prefix DRY seams were factored
+  while fixing caching: `planner/prompt.ts` now exposes `cachedSystemBlocks(signatures)` (shared by
+  `assemblePrompt`/`assembleRepairPrompt`) and `planner/caching.ts` owns `toCachedSystemParam(system)`
+  (shared by `decide`/`repairSkill`), and the stale `src/index.ts` header was rewritten for the current
+  wiring. **Still open:** the `skill_run` outcome-log record (the dashboard contract, ADR-024) is still
+  constructed twice in `planner/loop.ts` (the `use_skill` path and the `runWithRepair` `onRun`
+  callback) — extract one `logSkillRun(...)` closure so a new field can't be added to one site and
+  forgotten in the other. Cosmetic/DRY, no behaviour change.
 - `dashboard/` must stay a pure **reader** of the outcome log / ratchet / probe output. The moment it
   needs a datum the log does not carry, the fix is to make the owning module emit it (recorded in
   `docs/BACKLOG.md`), never to have the dashboard reach into the live agent or invent a parallel

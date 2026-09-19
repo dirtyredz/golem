@@ -16,6 +16,7 @@ import type { Snapshot } from "../adapter/index.js";
 import type { LessonRecord } from "../memory/lessons.js";
 import type { DecisionPayload, DecisionTrigger, SkillChoice } from "../memory/outcome-log.js";
 import type { SkillArg, SkillSignature } from "../skills/signature.js";
+import { toCachedSystemParam } from "./caching.js";
 import type { PlannerClient } from "./client.js";
 import { computeCost } from "./pricing.js";
 import { assemblePrompt, assembleRepairPrompt } from "./prompt.js";
@@ -97,18 +98,11 @@ export class Planner {
       signatures: input.signatures,
     });
 
-    // Cache the stable prefix: mark a breakpoint on the last cached system block.
-    const cachedIndex = system.reduce((last, b, i) => (b.cache ? i : last), -1);
-    const systemParam: Anthropic.TextBlockParam[] = system.map((block, i) => ({
-      type: "text",
-      text: block.text,
-      ...(i === cachedIndex ? { cache_control: { type: "ephemeral" as const } } : {}),
-    }));
-
+    // Cache the stable prefix: mark a breakpoint on the last cached system block (see caching.ts).
     const message = await this.options.client.anthropic.messages.create({
       model,
       max_tokens: this.maxTokens,
-      system: systemParam,
+      system: toCachedSystemParam(system),
       messages: [{ role: "user", content: user }],
       tools: [...this.options.client.tools],
       tool_choice: { type: "any" },
@@ -217,17 +211,10 @@ export class Planner {
       failureReason: request.failureReason,
       snapshot: request.snapshot,
     });
-    const cachedIndex = system.reduce((last, b, i) => (b.cache ? i : last), -1);
-    const systemParam: Anthropic.TextBlockParam[] = system.map((block, i) => ({
-      type: "text",
-      text: block.text,
-      ...(i === cachedIndex ? { cache_control: { type: "ephemeral" as const } } : {}),
-    }));
-
     const message = await this.options.client.anthropic.messages.create({
       model,
       max_tokens: this.maxTokens,
-      system: systemParam,
+      system: toCachedSystemParam(system),
       messages: [{ role: "user", content: user }],
       tools: [...this.options.client.tools],
       tool_choice: { type: "tool", name: "author_skill" },

@@ -7,6 +7,85 @@ emissions. All are exercised by running code. (The merge of the P2 and dashboard
 left two ADR-018 and two ADR-020 blocks; the dashboard's chart ADR was renumbered to ADR-025 and the
 duplicate 018 draft dropped so every number is unique again.)
 
+## ADR-030 — The optimizer: full progress-per-effort fitness, a bandit → hill-climb search, and it PROPOSES into the P3 ratchet (never reimplements accept/revert)
+
+- **Context:** ROADMAP P4 asks `src/optimizer/` for a real fitness function (beyond P3's minimal
+  deaths-only signal), candidate generation (bandit over discrete sets + hill-climb on continuous
+  params), and the classic guardrail: it must not learn "stand still in a hole." The P3 ratchet
+  (ADR-027) already trials/accepts/reverts a candidate param set; the optimizer must feed it, not
+  duplicate it.
+- **Decision:**
+  1. **Fitness is the ADR-015 utility made concrete** (`optimizer/fitness.ts`, pure over the outcome
+     log): `score = (progress × novelty) ÷ (effort + ε) × survivalGate`, where progress = completed
+     skills + lessons + goals reached, novelty = distinct goals + distinct skills + lessons (breadth,
+     so grinding one action decays it), effort = wall-minutes + tokens + actions, and
+     `survivalGate = 1/(1 + deathsPerHour × k)`. It **reuses** `learning/fitness.ts`'s life-pairing for
+     the survival half. Standing still scores **zero** — it survives (gate ≈ 1) but `progress × novelty
+≈ 0` — which is the whole guardrail; effort-minimisation (idleness) is punished the same way.
+  2. **Two-phase search:** a UCB1 bandit (`bandit.ts`) over a small catalogue of strategy presets
+     (`candidates.ts`) finds the best region, then coordinate hill-climbing (`hillclimb.ts`) refines
+     the continuous params one key at a time by the schema `step`. Evolutionary search is deferred
+     (the dimension count does not justify it yet — BACKLOG).
+  3. **It proposes, the ratchet decides.** The optimizer calls `ratchet.setParamCandidate(patch)` only
+     when no candidate is pending, so it never clobbers a trial in flight; the ratchet still owns
+     trial/accept/revert and the death-spiral net. `optimizer.step()` (score the resolved trial → learn
+     → propose the next) runs on a slow timer in the composition root, never per tick. Search state
+     persists per world (`optimizer.json`, `optimizer-store.ts`) so a long run resumes its bandit
+     stats and climb position. No LLM anywhere (`.oxlintrc.json` clean-room override covers the folder).
+- **Rationale:** separating "which candidate next" (optimizer, rich fitness) from "is this candidate
+  safe" (ratchet, deaths-based revert + spiral guard) keeps each cheap and testable and means the two
+  cannot fight. Proposing full param sets (every key) makes a candidate land exactly as intended
+  regardless of the ratchet's current last-good.
+- **Rejected:** the optimizer performing its own accept/revert (duplicates ADR-027 and races the
+  ratchet); a wall-clock-only or survival-only fitness (rewards the death-in-a-hole degenerate);
+  proposing sparse patches (they compose onto a drifting last-good, so the trialed config is
+  ambiguous).
+
+## ADR-029 — Cost hardening: a configurable per-hour spend HARD STOP (default off) and decisions/hour read off the log
+
+- **Context:** ROADMAP P4 asks for a per-hour token budget with a hard stop and a decisions-per-hour
+  trend that stays flat or declining — the guard against an unattended run running away on tokens.
+- **Decision:** A rolling per-hour spend cap (`planner/budget.ts`, USD, injectable clock, pure and
+  unit-tested) is checked in `loop.ts` **before** each planner call; over budget → the loop halts
+  planner calls (George runs reflex-only) and re-arms once the window frees, logging the trip. It is
+  env-configurable via `PLANNER_HOURLY_BUDGET_USD` with a **default of 0 = disabled** (owner ruling,
+  2026-09-18): the real ceiling is set only after the caching fix lets a billed run measure per-call
+  cost, so the first measurement run is never capped prematurely. Decisions-per-hour and deaths-per-hour
+  are pure reads over the existing `decision`/`died` records (`memory/rates.ts`) — no new record kind;
+  the dashboard's Stats panel can call them against the log it already tails.
+- **Rationale:** a hard stop on real dollars is the honest cost valve; keeping the cap off by default
+  avoids interfering with the very measurement that will set it. Deriving the trend from records
+  already in the log keeps the reader a pure reader (ADR-026) and needs no schema change.
+- **Rejected:** a token-count cap (dollars are what the owner budgets, and cost already accounts for
+  cached vs. uncached); a tight baked-in default (would throttle the first post-caching run before its
+  numbers exist); a new `budget_stop`/`throughput` outcome-log kind now (a cross-package schema change
+  for a metric a pure function already yields — deferred, BACKLOG).
+
+## ADR-028 — Prompt caching is placed correctly, but is a NO-OP on Haiku 4.5 below its 4096-token cache floor
+
+- **Context:** A live run showed `cached: 56` of ~1772 input tokens — the ~1.5K-token stable system
+  frame was not being cached, projecting ~$17/day. The brief read this as a caching bug to fix.
+- **Decision:** The caching **mechanism is correct** and stays: caching is a prefix match over
+  `tools → system → messages`, and marking the LAST stable system block (`planner/caching.ts`,
+  `toCachedSystemParam`, now shared by `decide` and `repairSkill`) caches the whole stable prefix
+  (tools + frame + skill signatures). The reason nothing cached is **not** placement — it is the
+  model's **minimum cacheable prefix**: Anthropic silently declines to cache a prefix below a per-model
+  floor, and that floor is **4096 tokens for Claude Haiku 4.5**, the default `PLANNER_MODEL` (ADR-023).
+  golem's bounded prompt is ~1.7K tokens **by design** (ADR-006), far below 4096, so on Haiku the
+  breakpoint is a no-op and `cache_read`/`cache_creation` stay ≈ 0. We do **not** pad the prompt to
+  clear the floor — that would fight the bounded-context invariant and inflate every call. The
+  breakpoint is left correctly placed so caching engages the instant the model or prompt clears the
+  floor (Claude Sonnet 5 floor = 1024, Claude Opus 5 = 512).
+- **Rationale:** honesty over a cosmetic "fix": the mechanism was never wrong, and faking a cache hit
+  by padding would raise cost, not cut it. On Haiku at this prompt size, per-call cost is already low
+  ($1/MTok in) and the effective cost valve is the per-hour hard stop (ADR-029), not caching. If the
+  owner wants caching to actually pay off, the lever is model choice (a lower-floor model), a deliberate
+  trade recorded here — not a code change.
+- **Rejected:** moving the breakpoint (it is already maximal); padding the stable prefix past 4096
+  tokens (dishonest, defeats ADR-006, raises cost); assuming caching in the cost model on Haiku (§5 is
+  re-derived to state caching is off on Haiku at this size); switching `PLANNER_MODEL` off Haiku here
+  (an owner env decision with its own per-token cost tradeoff, not the developer's to make).
+
 ## ADR-027 — The learning ratchet: param sets are the live-wired mutable thing, deaths-based fitness, and two `rethink` paths (spiral + no-progress)
 
 - **Context:** ROADMAP P3 asks for last-good/candidate versioning of the two mutable things (reflex
