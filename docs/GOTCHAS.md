@@ -119,6 +119,26 @@ expensive to rediscover.
   epoch ends. The guard (K net-negative respawns → force revert + `rethink`) is what stops an
   unattended run from burning the night and the token budget; test it with an injected bad
   mutation before trusting a long run.
+- **The ratchet owns the `died`/`respawned` log records, NOT the planner loop.** Moved there in P3
+  so the death-spiral guard protects a reflex-only run (no API key → no loop). Do not re-add those
+  `outcomeLog.append` calls to `planner/loop.ts` — you would double-log. The loop still reacts to the
+  events (abort the running skill on death; request a fresh cycle on respawn), it just doesn't record
+  them.
+- **`ratchet.json` is a real memory from a test run, like `memory.json`.** Under
+  `data/runtime/<worldId>/`, it persists last-good/candidate versions and the epoch counter across
+  restarts on purpose. A test run that injected a bad param candidate, or that was mid-epoch when
+  stopped, leaves that state on disk and it reloads (the live config is restored to the _candidate_).
+  Delete it (or use a fresh world) before a run whose numbers matter.
+- **The no-progress detector's "progress" is a CHANGE of goal, not a skill's "done".** A skill can
+  run `done` while the goal is nowhere near reached, so `stuck.ts` counts consecutive identical goal
+  strings (and repeated authoring of one skill id). A genuinely long single goal will trip a
+  `rethink` after `STUCK_SAME_GOAL_RUN` decisions — that is intended (a rethink is cheap and the
+  planner may re-pick the goal); raise the constant rather than feeding it a skill-outcome signal.
+- **Revert-on-regression is param-set-only in P3; the spiral guard reverts both.** A regressing
+  epoch rolls back the reflex param candidate (the measurable knob). Authored skills are versioned by
+  source snapshot and rolled back only by the death-spiral force-revert; a brand-new candidate skill
+  has no last-good to restore to (reverting to "absent" = deleting is out of scope), so the thrash of
+  re-authoring new skill ids is handled by the stuck→`rethink` path, not by skill revert.
 - **Combat and dodging are reflex-speed, not LLM-speed.** A creeper fuse is ~1.5 s; an LLM round
   trip is longer than that. Anything that must happen in milliseconds lives in `src/reflex/` /
   `src/mc/`, never in a planner decision. The reflex listener never awaits: rules are synchronous

@@ -7,6 +7,53 @@ emissions. All are exercised by running code. (The merge of the P2 and dashboard
 left two ADR-018 and two ADR-020 blocks; the dashboard's chart ADR was renumbered to ADR-025 and the
 duplicate 018 draft dropped so every number is unique again.)
 
+## ADR-027 — The learning ratchet: param sets are the live-wired mutable thing, deaths-based fitness, and two `rethink` paths (spiral + no-progress)
+
+- **Context:** ROADMAP P3 asks for last-good/candidate versioning of the two mutable things (reflex
+  param sets and skills), revert-on-regression, and a death-spiral guard raising `rethink`. Two
+  design forks had to be settled: (1) how much of the mutation path to wire live in P3, when the
+  optimizer that will actually drive param mutations is P4 and the planner already authors skills;
+  and (2) the observed failure that motivated the phase — George THRASHED (re-authored one skill
+  v1→v2→v3, repeated one goal for hundreds of decisions) **without dying**, which a death-based
+  guard structurally cannot catch.
+- **Decision:**
+  1. **One generic `VersionStore<T>`** (last-good/candidate/promote/revert, opaque `g`/`c` version
+     tags) instantiated for both mutable things. **Param sets are fully live-wired** through the
+     existing `ReflexParamStore` (ADR-007) — the ratchet reverts by re-applying last-good, which
+     re-pushes the cost table for free. **Skills are versioned by source snapshot**: the loop passes
+     the source it is about to overwrite so the ratchet can revert a _modified_ skill; a brand-new
+     skill is its own baseline (reverting to "absent" — deleting a file — is out of scope for P3).
+  2. **A minimal deaths-based epoch fitness** (`fitness.ts`: survival ticks + death count, read from
+     the outcome log), and revert-on-regression (`regression.ts`) comparing a candidate epoch's mean
+     survival / death count against last-good. The **full** progress/novelty/effort fitness is
+     explicitly P4's optimizer; P3 states that boundary rather than half-building it.
+  3. **Two paths raise the same `rethink`.** The death-spiral guard (`spiral.ts`) fires once at
+     `DEATH_SPIRAL_K` consecutive net-negative respawns (force-revert all + rethink). A **no-progress
+     detector** (`stuck.ts`) — new relative to the ARCHITECTURE sketch — watches the planner's own
+     `decision` records and raises `rethink` on a repeated goal (`STUCK_SAME_GOAL_RUN`) or repeated
+     authoring of one skill id (`STUCK_REAUTHOR_COUNT`). Progress is defined as a _change_ of goal,
+     not a skill's "done" outcome (a skill can run "done" while the goal is nowhere near reached).
+  4. **`rethink` is a new `DecisionTrigger`** (highest loop priority). `loop.rethink()` drops the
+     current goal, aborts any running skill, and requests a decision whose prompt tells the planner to
+     choose a materially different approach.
+  5. **The ratchet owns the `died`/`respawned` log records** (moved out of the planner loop) so it
+     runs — and the spiral guard protects — even on a reflex-only overnight run with no API key.
+  6. **Persistence is per-world `ratchet.json`, written before every mutation** (`ratchet-store.ts`),
+     so a crash can never lose last-good; state reloads on start and the live config is restored to
+     the candidate that was on trial.
+- **Rationale:** wiring params live (small, typed, clamped) makes the injected-bad-mutation → revert
+  guarantee real today; snapshotting skills keeps deliverable coverage without a fragile delete path.
+  The no-progress detector is cheap (reads records already emitted) and addresses the actual behaviour
+  that prompted the phase, which the death guard alone would miss. Keeping fitness minimal avoids
+  pre-building P4. The ratchet never lets the LLM overwrite itself or the invariants (GOTCHAS): the
+  planner only proposes candidates; the ratchet decides promote/revert.
+- **Rejected:** routing every planner skill-author through the ratchet's candidate slot before it runs
+  (couples the loop to learning and delays execution — the loop notifies after the fact instead);
+  a wall-clock fitness (the log is tick-stamped and deterministic — ticks win); folding no-progress
+  into revert-on-regression (a rut is not a regression — it warrants a rethink, not a version roll);
+  deleting brand-new candidate skills on revert (destructive; the stuck→rethink path handles the
+  re-author thrash without deletion).
+
 ## ADR-026 — The dashboard reads George's on-disk emissions directly; the model mirror imports the real schema types
 
 - **Context:** The first cut (ADR-018) ran on stub data behind the `DashboardSources` /

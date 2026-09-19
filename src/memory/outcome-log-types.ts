@@ -21,8 +21,13 @@ export interface LogEnvelope {
   readonly wallClock: string;
 }
 
-/** Which planner trigger produced a decision (docs/ARCHITECTURE.md §2 layer 1). */
-export type DecisionTrigger = "bootstrap" | "goal_reached" | "goal_failed" | "novel" | "periodic";
+/**
+ * Which planner trigger produced a decision (docs/ARCHITECTURE.md §2 layer 1). `rethink` is raised
+ * by the learning ratchet (P3, `src/learning/`): the death-spiral guard or the no-progress detector
+ * forces the planner to reconsider its approach instead of repeating a failing one.
+ */
+export type DecisionTrigger =
+  "bootstrap" | "goal_reached" | "goal_failed" | "novel" | "periodic" | "rethink";
 
 /** How a decision resolved its skill: an existing one selected, or a new one authored. */
 export type SkillChoice =
@@ -88,6 +93,29 @@ export interface DiscoveryPayload {
   readonly deathsToDiscover: number;
 }
 
+/** What the ratchet rolled back (skill file or reflex param set). Opaque ids only. */
+export type RevertSubject =
+  | { readonly kind: "skill"; readonly id: string }
+  | { readonly kind: "param_set"; readonly id: string };
+
+/** Why the ratchet reverted (P3, `src/learning/`). */
+export type RevertTrigger = "deaths_per_hour" | "no_progress_since" | "death_spiral";
+
+/**
+ * A ratchet revert (P3, `src/learning/`). Emitted when a candidate is rolled back to last-good —
+ * either because an evaluation epoch regressed, or because the death-spiral guard fired. Feeds the
+ * dashboard's Decisions + Logs panels (the reverts view). Versions are opaque strings the ratchet
+ * mints; `fitnessBefore`/`After` are the deaths-based epoch scores (higher = better).
+ */
+export interface RevertPayload {
+  readonly subject: RevertSubject;
+  readonly fromVersion: string;
+  readonly toVersion: string;
+  readonly trigger: RevertTrigger;
+  readonly fitnessBefore: number;
+  readonly fitnessAfter: number;
+}
+
 /** Death, mirrored from the adapter event so the log is self-contained. */
 export interface DiedPayload {
   readonly position: { readonly x: number; readonly y: number; readonly z: number };
@@ -106,6 +134,7 @@ export type OutcomeRecord =
   | (LogEnvelope & { readonly kind: "decision"; readonly payload: DecisionPayload })
   | (LogEnvelope & { readonly kind: "skill_run"; readonly payload: SkillRunPayload })
   | (LogEnvelope & { readonly kind: "lesson"; readonly payload: LessonPayload })
+  | (LogEnvelope & { readonly kind: "revert"; readonly payload: RevertPayload })
   | (LogEnvelope & { readonly kind: "discovery"; readonly payload: DiscoveryPayload })
   | (LogEnvelope & { readonly kind: "died"; readonly payload: DiedPayload })
   | (LogEnvelope & { readonly kind: "respawned"; readonly payload: RespawnedPayload });

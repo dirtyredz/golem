@@ -204,6 +204,21 @@ the lessons don't.
   deaths is allowed to spend tokens.
 - **Safety boundary.** The planner can tune params (through the candidate slot) and author skills.
   It cannot touch invariants, cannot bypass the candidate slot, and cannot edit the ratchet itself.
+- **No-progress guard (built, P3).** The death-spiral guard is death-based and cannot see a bot that
+  THRASHES without dying — repeating one goal for hundreds of decisions, or re-authoring one skill
+  (v1→v2→v3). A cheap no-progress detector reads the planner's own `decision` records and raises the
+  **same `rethink`** on a repeated goal or repeated authoring of one skill id. Progress is a _change_
+  of goal, not a skill's "done" outcome.
+
+**Built (P3, ADR-027).** `src/learning/` implements all of the above: `versions.ts` (last-good vs.
+candidate), `fitness.ts` (a minimal deaths-based epoch fitness read from the outcome log — the full
+progress/novelty/effort fitness is P4's optimizer), `regression.ts`, `spiral.ts`, `stuck.ts`, and
+`ratchet-store.ts` (per-world `ratchet.json`, written before every mutation). `rethink` is a new
+`DecisionTrigger` that drops the current goal and forces the next decision to reconsider. The ratchet
+runs even without a planner and owns the `died`/`respawned` log records, so the spiral guard protects
+a reflex-only overnight run. Param sets are the fully live-wired mutable thing (reverted through
+`reflex/params.ts`); authored skills are versioned by source snapshot. It emits the `revert` record
+the dashboard's reverts panel consumes.
 
 ## 4. Bounded context and external memory (`src/memory/`, `src/planner/`)
 
@@ -393,9 +408,10 @@ live vitals/inventory half is not in the log and awaits a George-side `stat_samp
 
 The record schema is now **specified and reconciled**: `src/memory/outcome-log-types.ts` fixes the
 envelope + `kind` union (ADR-024), and the dashboard's `model/` re-exports those exact types rather
-than mirroring them (ADR-026), so consumer and emitter cannot drift. `revert` (P3, `src/learning/`)
-and `throughput` (P4, `src/optimizer/`) are the only kinds the log does not emit yet; the dashboard
-carries them forward as its own shape and simply shows no such rows until those modules land.
+than mirroring them (ADR-026), so consumer and emitter cannot drift. `revert` landed with the ratchet
+(P3, `src/learning/`, ADR-027) and is now a real emitted kind reconciled the same way. `throughput`
+(P4, `src/optimizer/`) is the only kind the log does not emit yet; the dashboard carries it forward
+as its own shape and shows no such rows until the optimizer lands.
 
 ### 8c. Dual opaque vs. ground-truth view
 

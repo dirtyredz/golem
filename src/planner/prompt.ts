@@ -150,8 +150,17 @@ export function assemblePrompt(input: PromptInput): AssembledPrompt {
     .map((l) => `- ${clip(l.text)} (confidence ${round(l.confidence)})`)
     .join("\n");
 
+  // On a `rethink` (raised by the learning ratchet after a death spiral or a no-progress rut), the
+  // recent approach was failing — force a genuinely different goal or method, not the same one again.
+  const rethink =
+    input.trigger === "rethink"
+      ? "\nYou are stuck: recent attempts made no progress or kept getting you killed. Do NOT repeat " +
+        "the last goal or approach — choose a materially different one.\n"
+      : "";
+
   const user =
     `Trigger: ${input.trigger}\n` +
+    rethink +
     `Current goal: ${goal}\n` +
     `Recent failures:\n${failures || "- none"}\n\n` +
     `Relevant lessons:\n${lessons || "- none yet"}\n\n` +

@@ -39,12 +39,12 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 
 ## Runner (`src/runner/`, `scripts/`)
 
-| Capability                                                                     | Status                                                               | Phase |
-| ------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ----- |
-| `npm run dev` / `npm start` brings George up; `npm run stop` stops gracefully  | done — control endpoint + pid file, tested                           | P1    |
-| Graceful-shutdown seam (`ShutdownRegistry`): label flush + adapter close today | done — memory/learning register into it later                        | P1    |
-| Windows system-tray toggle (`npm run tray`, `scripts/george-tray.ps1`)         | done — unverified on the desktop                                     | P1    |
-| P0 stand-in behaviour: observe → walk 8 voxels ahead → repeat after respawn    | done — `p0-walk.ts`, deleted now that the P2 planner loop has landed | P0    |
+| Capability                                                                                               | Status                                                                           | Phase |
+| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ----- |
+| `npm run dev` / `npm start` brings George up; `npm run stop` stops gracefully                            | done — control endpoint + pid file, tested                                       | P1    |
+| Graceful-shutdown seam (`ShutdownRegistry`): label + memory + outcome-log + ratchet flush, adapter close | done — memory (P1), outcome log (P2), and the learning ratchet (P3) all register | P1    |
+| Windows system-tray toggle (`npm run tray`, `scripts/george-tray.ps1`)                                   | done — unverified on the desktop                                                 | P1    |
+| P0 stand-in behaviour: observe → walk 8 voxels ahead → repeat after respawn                              | done — `p0-walk.ts`, deleted now that the P2 planner loop has landed             | P0    |
 
 ## Dashboard (`src/dashboard/`)
 
@@ -97,12 +97,16 @@ Everything is proposed as of 2026-09-18. Phase numbers refer to `docs/ROADMAP.md
 
 ## Learning loop (`src/learning/`)
 
-| Capability                                                              | Status   | Phase |
-| ----------------------------------------------------------------------- | -------- | ----- |
-| Last-good vs. candidate versions for every mutable skill / param set    | proposed | P3    |
-| Revert-on-regression (deaths/hr up, no progress since change N)         | proposed | P3    |
-| Death-spiral guard (K net-negative respawns → force revert + `rethink`) | proposed | P3    |
-| Ratchet state survives process restart (on disk + git)                  | proposed | P3    |
+| Capability                                                                      | Status                                                                                                        | Phase |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----- |
+| Last-good vs. candidate versions for every mutable skill / param set            | done — `src/learning/versions.ts`; params live-wired via `ReflexParamStore`, skills via source snapshots      | P3    |
+| Minimal deaths-based epoch fitness from the outcome log (full fitness is P4)    | done — `src/learning/fitness.ts` (survival + deaths); reused by the optimizer later                           | P3    |
+| Revert-on-regression (candidate epoch worse than last-good → auto-revert)       | done — `src/learning/regression.ts` + `ratchet.ts`; deaths/survival signal, tested (reverts within one epoch) | P3    |
+| Death-spiral guard (K net-negative respawns → force revert + `rethink`)         | done — `src/learning/spiral.ts`; fires exactly once at K, tested (K = `DEATH_SPIRAL_K`)                       | P3    |
+| No-progress / stuck-loop detector (repeated goal or re-author → `rethink`)      | done — `src/learning/stuck.ts`; catches thrash the death guard cannot see, tested                             | P3    |
+| `rethink` planner trigger — forces the next decision to reconsider its approach | done — `DecisionTrigger` + `loop.rethink()` + prompt guidance; wired from the ratchet                         | P3    |
+| `revert` outcome-log record (the dashboard's reverts panel contract)            | done — `src/memory/outcome-log-types.ts` kind `revert`; dashboard reconciled by re-export (ADR-026)           | P3    |
+| Ratchet state survives process restart (on disk + git)                          | done — `src/learning/ratchet-store.ts` → `data/runtime/<world>/ratchet.json`; persist-before-mutate, tested   | P3    |
 
 ## Optimizer (`src/optimizer/`)
 

@@ -4,13 +4,13 @@
  *
  * RECONCILED to the real log (STRUCTURE.md: the mirror is reconciled to the real types when they
  * land, never the reverse). The kinds the real log already defines — `decision`, `skill_run`,
- * `lesson`, `discovery`, `died`, `respawned` — are IMPORTED from `src/memory/outcome-log-types.ts`
- * (the pure-types contract) and re-exported here, so the dashboard consumes exactly what the agent
- * emits and the two cannot drift.
- * Only `revert` (P3, `src/learning/`) and `throughput` (P4, `src/optimizer/`) are still local: the
- * real log does not define those kinds yet, so the dashboard carries them ahead as its own forward
- * shape until the owning module lands them (docs/BACKLOG.md "Dashboard emissions"). `ResourceCount`
- * is the dashboard live lane's own type (`live.ts`), not an outcome-log payload.
+ * `lesson`, `revert`, `discovery`, `died`, `respawned` — are IMPORTED from
+ * `src/memory/outcome-log-types.ts` (the pure-types contract) and re-exported here, so the dashboard
+ * consumes exactly what the agent emits and the two cannot drift.
+ * Only `throughput` (P4, `src/optimizer/`) is still local: the real log does not define that kind
+ * yet, so the dashboard carries it ahead as its own forward shape until the owning module lands it
+ * (docs/BACKLOG.md "Dashboard emissions"). `revert` was reconciled when `src/learning/` landed it
+ * (P3). `ResourceCount` is the dashboard live lane's own type (`live.ts`), not an outcome-log payload.
  *
  * All payloads carry OPAQUE IDs only. Real names enter the dashboard solely through the
  * ground-truth join (`src/dashboard/groundtruth/`).
@@ -27,6 +27,9 @@ export type {
   DiscoveryPayload,
   LessonPayload,
   RespawnedPayload,
+  RevertPayload,
+  RevertSubject,
+  RevertTrigger,
   SkillChoice,
   SkillRunPayload,
 } from "../../memory/outcome-log-types.js";
@@ -40,28 +43,11 @@ export const DECISION_TRIGGERS: readonly DecisionTrigger[] = [
   "goal_failed",
   "novel",
   "periodic",
+  "rethink",
 ];
 
 /** The skill-run outcomes, for reference by the client. */
 export type SkillOutcome = SkillRunPayload["outcome"];
-
-export type RevertTrigger = "deaths_per_hour" | "no_progress_since" | "death_spiral";
-
-/**
- * DASHBOARD-FORWARD: `src/learning/` will emit this when the ratchet rolls back (P3); the real
- * outcome log does not define a `revert` kind yet. Feeds Decisions + Logs.
- */
-export interface RevertPayload {
-  readonly subject:
-    | { readonly kind: "skill"; readonly id: string }
-    | { readonly kind: "param_set"; readonly id: string };
-  /** ASSUMPTION: versions are opaque strings (the ratchet decides their form). */
-  readonly fromVersion: string;
-  readonly toVersion: string;
-  readonly trigger: RevertTrigger;
-  readonly fitnessBefore: number;
-  readonly fitnessAfter: number;
-}
 
 /**
  * DASHBOARD-FORWARD: `src/optimizer/` will emit this per epoch — ADR-015's utility made visible

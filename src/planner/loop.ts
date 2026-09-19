@@ -13,9 +13,9 @@
 
 import type { AdapterEvent, GameAdapter } from "../adapter/index.js";
 import type { LessonReader } from "../memory/lessons.js";
-import type { DecisionTrigger, OutcomeLog } from "../memory/outcome-log.js";
+import type { DecisionPayload, DecisionTrigger, OutcomeLog } from "../memory/outcome-log.js";
 import { executeSkill } from "../skills/executor.js";
-import { writeSkill } from "../skills/loader.js";
+import { readSkillSource, writeSkill } from "../skills/loader.js";
 import { runWithRepair, type Repair } from "../skills/retry.js";
 import type { SignatureIndex } from "../skills/signature.js";
 import type { Planner, PlannerAction } from "./planner.js";
@@ -33,16 +33,29 @@ export interface AgentLoopOptions {
   readonly skillTimeoutMs?: number;
   /** Floor between decisions, so the chain paces itself instead of hammering the model. */
   readonly minDecisionIntervalMs?: number;
+  /**
+   * The learning ratchet's decision seam (P3): called once per planner decision so the no-progress
+   * detector can watch for thrash (a goal repeated without moving on).
+   */
+  readonly onDecision?: (decision: DecisionPayload) => void;
+  /**
+   * The learning ratchet's authoring seam (P3): called when the loop (re)authors a skill, with the
+   * source it replaced (null for a brand-new skill), so the ratchet can version it.
+   */
+  readonly onSkillAuthored?: (id: string, previousSource: string | null, newSource: string) => void;
 }
 
 export interface AgentLoop {
   stop(): void;
+  /** Force the planner to reconsider its approach on the next cycle (the ratchet's `rethink`). */
+  rethink(): void;
 }
 
 type Outcome = "done" | "failed" | "cancelled";
 
 /** Trigger priority when several are pending; the stronger one wins. */
 const TRIGGER_RANK: Record<DecisionTrigger, number> = {
+  rethink: 5,
   bootstrap: 4,
   goal_reached: 3,
   goal_failed: 3,
@@ -142,7 +155,9 @@ export function startAgentLoop(options: AgentLoopOptions): AgentLoop {
       if (res.outcome !== "done") noteFailure(`${action.skillId}: ${res.reason ?? res.outcome}`);
       return res.outcome;
     }
-    // author_skill: write, then run under the Voyager repair loop.
+    // author_skill: write, then run under the Voyager repair loop. Capture the source we're about to
+    // overwrite first, so the ratchet can version this authoring against its last-good (P3).
+    const previousSource = await readSkillSource(skillsDir, action.skillId).catch(() => null);
     let module;
     try {
       module = await writeSkill(skillsDir, action.skillId, action.code, index);
@@ -150,6 +165,7 @@ export function startAgentLoop(options: AgentLoopOptions): AgentLoop {
       noteFailure(`authored code rejected: ${(error as Error).message}`);
       return "failed";
     }
+    options.onSkillAuthored?.(action.skillId, previousSource, action.code);
     const result = await runWithRepair({
       dir: skillsDir,
       index,
@@ -204,6 +220,7 @@ export function startAgentLoop(options: AgentLoopOptions): AgentLoop {
       });
       everDecided = true;
       outcomeLog.append("decision", decision.payload, snapshot.tick);
+      options.onDecision?.(decision.payload);
       currentGoal = decision.payload.goal;
       const t = decision.payload.tokens;
       log(
@@ -230,20 +247,11 @@ export function startAgentLoop(options: AgentLoopOptions): AgentLoop {
         if (event.state === "connected") request(everDecided ? "goal_failed" : "bootstrap");
         break;
       case "respawned":
-        outcomeLog.append("respawned", { position: event.position }, event.tick);
+        // The learning ratchet owns the `died`/`respawned` log records (it runs even without a
+        // planner); the loop only reacts by starting a fresh decision cycle.
         request("goal_failed");
         break;
       case "died":
-        outcomeLog.append(
-          "died",
-          {
-            position: event.position,
-            cause: event.cause,
-            source: event.source,
-            statsAtDeath: event.statsAtDeath,
-          },
-          event.tick,
-        );
         running?.abort();
         break;
       case "entity_appeared":
@@ -260,6 +268,13 @@ export function startAgentLoop(options: AgentLoopOptions): AgentLoop {
   if (agent.isAlive()) request("bootstrap");
 
   return {
+    rethink() {
+      // Drop the current goal and force a reconsidering decision; abort any running skill so the
+      // failing approach is not left in flight (the ratchet raises this on a spiral or a rut).
+      currentGoal = null;
+      running?.abort();
+      request("rethink");
+    },
     stop() {
       stopped = true;
       unsubscribe();

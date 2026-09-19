@@ -12,8 +12,9 @@ import { createMineflayerBundle } from "./mc/mineflayer-adapter.js";
 import { loadMcConfig } from "./mc/config.js";
 import { openMemoryStore } from "./memory/store.js";
 import { openOutcomeLog } from "./memory/outcome-log.js";
+import { startLearningRatchet } from "./learning/ratchet.js";
 import { createPlannerClient } from "./planner/client.js";
-import { startAgentLoop } from "./planner/loop.js";
+import { startAgentLoop, type AgentLoop } from "./planner/loop.js";
 import { Planner } from "./planner/planner.js";
 import { guardAdapter } from "./reflex/invariants/guard.js";
 import { ReflexParamStore } from "./reflex/params.js";
@@ -21,7 +22,7 @@ import { startReflexLayer } from "./reflex/reflex-layer.js";
 import { loadRunnerConfig, startControlEndpoint } from "./runner/control.js";
 import { ShutdownRegistry } from "./runner/shutdown.js";
 import { installSignalHandlers } from "./runner/signals.js";
-import { loadSkills } from "./skills/loader.js";
+import { loadSkills, writeSkill } from "./skills/loader.js";
 import { startViewport } from "./watch/viewport.js";
 
 const FLUSH_INTERVAL_MS = 30_000;
@@ -109,6 +110,26 @@ async function main(): Promise<void> {
   });
   shutdown.register("reflex layer", () => reflex.stop());
 
+  // The learning ratchet (P3). Lives outside the avatar and survives death: it owns the `died` /
+  // `respawned` log records, versions the reflex params and authored skills (last-good vs.
+  // candidate), reverts a regressing candidate, and fires the death-spiral / no-progress guards that
+  // raise `rethink` at the planner. It runs even without a planner (the spiral guard protects a
+  // reflex-only overnight run too). `restoreSkill` and `rethink` are late-bound to the planner loop
+  // below, which may not exist.
+  let loop: AgentLoop | undefined;
+  let restoreAuthoredSkill: ((id: string, source: string) => Promise<void>) | null = null;
+  const ratchet = await startLearningRatchet({
+    params,
+    outcomeLog,
+    dataDir: config.dataDir,
+    worldId: bundle.labels.worldId,
+    agent,
+    onRethink: () => loop?.rethink(),
+    restoreSkill: (id, source) => restoreAuthoredSkill?.(id, source),
+    log: tagged("[learning]"),
+  });
+  shutdown.register("learning ratchet flush", () => ratchet.persist());
+
   // The planner brain (P2). It authors and selects skills, event-driven, over a bounded context.
   // Without a key George still lives on reflexes; the planner simply does not run.
   const apiKey = process.env["ANTHROPIC_API_KEY"];
@@ -122,7 +143,11 @@ async function main(): Promise<void> {
       hardModel: process.env["PLANNER_HARD_MODEL"] ?? "claude-sonnet-5",
       log: tagged("[planner]"),
     });
-    const loop = startAgentLoop({
+    // Reverting a skill means writing its last-good source back through the same loader path.
+    restoreAuthoredSkill = async (id, source) => {
+      await writeSkill(SKILLS_DIR, id, source, index);
+    };
+    loop = startAgentLoop({
       agent,
       planner,
       index,
@@ -130,8 +155,11 @@ async function main(): Promise<void> {
       lessons: memory.lessons,
       outcomeLog,
       log: tagged("[planner]"),
+      onDecision: (decision) => ratchet.noteDecision(decision),
+      onSkillAuthored: (id, previousSource, newSource) =>
+        void ratchet.noteSkillAuthored(id, previousSource, newSource),
     });
-    shutdown.register("agent loop", () => loop.stop());
+    shutdown.register("agent loop", () => loop!.stop());
   } else {
     log("ANTHROPIC_API_KEY unset — planner disabled; George runs on reflexes only");
   }

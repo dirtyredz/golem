@@ -13,7 +13,11 @@ reflexes alone" acceptance run is pending. **P2 built** — skill library, plann
 episodic outcome log; the P0 walk is retired in favour of the event-driven loop. Checks are green and
 bounded live runs confirmed event-driven firing with the clean tool set; with a workspace-scoped key
 set (`ANTHROPIC_WORKSPACE_ID`), real Haiku calls now bill real tokens and per-call token/cost land in
-the log. The dashboard (P7) is built and wired to that real on-disk data (ADR-026).
+the log. The dashboard (P7) is built and wired to that real on-disk data (ADR-026). **P3 built** —
+the learning ratchet (`src/learning/`): last-good/candidate versioning, revert-on-regression, the
+death-spiral guard and a no-progress detector both raising a new `rethink` planner trigger, ratchet
+state persisted per world, and the `revert` outcome-log record the dashboard's reverts panel consumes;
+checks green, the live death-spiral confirmation left to the orchestrator (ADR-027).
 
 ## P0 — Body, adapter skeleton, watch
 
@@ -62,6 +66,20 @@ the log. The dashboard (P7) is built and wired to that real on-disk data (ADR-02
   death-spiral guard raising `rethink`; ratchet state persisted to disk and git.
 - **Done when:** an injected bad mutation is reverted automatically within one evaluation epoch, and
   a forced death-spiral triggers exactly one planner rethink.
+- **Status: built.** `src/learning/` holds the ratchet — `versions.ts` (last-good/candidate),
+  `fitness.ts` (minimal deaths-based epoch fitness from the log; full fitness is P4), `regression.ts`
+  (revert-on-regression), `spiral.ts` (the K-net-negative death-spiral guard), `stuck.ts` (a
+  no-progress detector that catches the observed thrash the death guard can't — repeating a goal /
+  re-authoring one skill), and `ratchet-store.ts` (per-world `ratchet.json`, persist-before-mutate).
+  A new `rethink` planner trigger (raised by the guard and the stuck detector) forces the next
+  decision to reconsider; the ratchet also owns the `died`/`respawned` log records (so the spiral
+  guard protects a reflex-only run too) and emits the `revert` record the dashboard's reverts panel
+  needs. All four "done when" behaviours are covered by `test/learning-ratchet.test.ts` (71 tests
+  green). The forced-death-spiral confirmation **against a live George** was left to the orchestrator
+  (a live run spends real Haiku tokens; George is stopped). Param sets are the fully live-wired
+  mutable thing; authored skills are versioned by source snapshot (a brand-new skill is its own
+  baseline — reverting to "absent" is out of scope). Revert-on-regression currently applies to the
+  param set; the spiral guard force-reverts both. Full progress-aware fitness is P4.
 
 ## P4 — Optimizer, memory compaction, cost hardening
 

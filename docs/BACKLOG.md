@@ -70,8 +70,8 @@ outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
 
 - **[P2] Outcome-log record schema — done.** Fixed in `src/memory/outcome-log.ts` (ADR-024): the
   common envelope (`seq`, `tick`, `wallClock`) plus the discriminated `kind` union (`decision`,
-  `skill_run`, `lesson`, `discovery`, plus mirrored `died` / `respawned`). `revert` and `throughput`
-  are not emitted yet (P3/P4 below). This is the dashboard's contract.
+  `skill_run`, `lesson`, `revert`, `discovery`, plus mirrored `died` / `respawned`). `revert` now
+  emits (P3, below); `throughput` is not emitted yet (P4 below). This is the dashboard's contract.
 - **[P2] Planner `decision` record with per-call token/cost accounting — done.**
   `src/planner/planner.ts` emits the `decision` record (trigger, model, goal, rationale, skill
   selected/authored); `src/planner/pricing.ts` computes `tokens` {input, output, cached} →
@@ -81,9 +81,15 @@ outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
   executor's behalf (skill id, args, outcome, `FailureReason`, retries, `durationMs`).
 - **[P2] Lesson record — done.** `src/memory/lessons.ts` emits `lesson` (id, distilled opaque text,
   source event window, confidence, supersedes), mirrored to the outcome log.
-- **[P3] Revert record.** `src/learning/` already writes a "reverted because…" entry; give it a
-  machine-readable shape (subject, from→to version, trigger, fitness before/after) for the Decisions
-  and Logs panels.
+- **[P3] Revert record — done.** `src/learning/ratchet.ts` emits the `revert` kind
+  (`src/memory/outcome-log-types.ts`) with a machine-readable shape (subject skill/param_set, from→to
+  opaque version, trigger, fitness before/after) for the Decisions and Logs panels; the dashboard
+  model reconciled to it by re-export (ADR-026/027).
+- **[P4] Full fitness function (deferred from P3).** P3 ships only a _minimal_ deaths-based epoch
+  fitness (`src/learning/fitness.ts`: survival ticks + death count) — enough for revert-on-regression
+  and the spiral guard. The weighted progress/novelty/resource-delta fitness the optimizer needs is
+  P4 (see the P4 fitness-shape item above); when it lands, the ratchet's regression check should read
+  it rather than the minimal one.
 - **[P5] Structured discovery output.** `src/probe/` emits the QA **report** as prose; the Stats
   panel needs a machine-readable `discovery` record too (category, discovered/total, first-discovery
   tick, deaths-to-discover) so discovery-rate can be plotted, not just read.
@@ -104,8 +110,8 @@ outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
   `src/runner/`: `npm run dev` / `npm start` / `npm run stop` / `npm run tray`
   (`scripts/george-tray.ps1`, hidden, start/stop/restart/quit from the tray icon). Stop is a message
   on the loopback control endpoint that runs the `ShutdownRegistry` — the seam the outcome log
-  (P2) and the last-good ratchet (P3) register their flush into; today it flushes the label table
-  and closes the adapter. Tray verified on Windows (launches hidden, starts George as a managed
+  (P2) and the last-good ratchet (P3) register their flush into; it now flushes the label table,
+  memory, the outcome log, and the ratchet, and closes the adapter. Tray verified on Windows (launches hidden, starts George as a managed
   child, George connects, graceful stop). Left: a start/stop button in the dashboard (P7); a tray
   icon file (`scripts/george.ico`, falls back to the stock icon).
   ("George" = the agent's name; Golem = the project.)
@@ -170,15 +176,17 @@ outcome-log envelope (`seq`, `tick`, `wallClock`, `kind`, `payload`).
     `decision` records, and `real-groundtruth.ts` reads the persisted label table's reverse view
     (`openLabelTable().view`) for the dual view. The world dir is auto-discovered (newest under
     `data/runtime/`) or pinned via `DASHBOARD_WORLD_ID`. The stub `sample/` remains only as a
-    compiling fallback. Ratchet/probe outputs are not tailed yet (those emitters are unbuilt).
+    compiling fallback. The ratchet's `revert` records now flow through the outcome log the reader
+    already tails (P3); the probe's structured output is still unbuilt.
   - **[P7] Reconcile `src/dashboard/model/` with `src/memory/`'s real record schema — DONE
     (ADR-026).** The schema was split into `src/memory/outcome-log-types.ts` (pure types) and
     `model/payloads.ts` now **re-exports** the real `DecisionPayload` / `SkillRunPayload` /
     `LessonPayload` / `DiscoveryPayload` / `DiedPayload` / `RespawnedPayload` (no re-declaration, so
     no drift). The old `ASSUMPTION`s resolved against the real types: `decision` gained `hard` and a
     `bootstrap` trigger and its `skill` is nullable; `skill_run.args` is `unknown`; `discovery` uses
-    `firstTick`/`deathsToDiscover` as non-null numbers. `revert`/`throughput` stay dashboard-forward
-    until `src/learning/`/`src/optimizer/` emit them.
+    `firstTick`/`deathsToDiscover` as non-null numbers. `revert` was reconciled the same way once
+    `src/learning/` emitted it (P3, ADR-027); only `throughput` stays dashboard-forward until
+    `src/optimizer/` (P4) emits it.
   - **[P7] `stat_sample` cadence + tap point — partly settled.** The file-reader has no live adapter
     snapshot, so the real `StatSampleSource` emits a cost sample per `decision` (cumulative
     `costUsd`) with empty `stats`/`resources`; the Vitals panel shows "waiting for the live lane".
@@ -236,6 +244,7 @@ stop` mid-retry stopped him gracefully in ~1.8 s (ran every hook, self-exited, n
   served it: `GET /api/log` returned the 15 real records, `GET /api/groundtruth` the 62-entry legend
   (`stat_4527 = health`), the SSE stream replayed records + the derived cost `stat_sample` lane
   (cumulative `costUsd`), the client shell served, and non-GET returned 405. **Not yet exercised
-  live:** the Vitals panel with real vitals (needs the George `stat_sample` emission above), and the
-  Decisions/Logs `revert`, Stats `discovery`/`throughput` panels (emitters unbuilt — they render
-  empty). No unit tests in the dashboard package yet (no test runner there).
+  live:** the Vitals panel with real vitals (needs the George `stat_sample` emission above), the
+  Decisions/Logs `revert` panel with real reverts (the emitter is now built in P3 but no live run has
+  produced a revert yet), and the Stats `discovery`/`throughput` panels (probe/optimizer emitters
+  unbuilt — they render empty). No unit tests in the dashboard package yet (no test runner there).
