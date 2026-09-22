@@ -23,7 +23,7 @@ matching doc in the same change. Read `docs/GOTCHAS.md` before touching `planner
 
 - Nothing above `src/adapter/` may import Mineflayer or name a Minecraft thing. Only `src/mc/` does.
 - The planner's LLM client gets **no** external-knowledge tools. Not for debugging, not ever.
-- Only `src/probe/` and `src/watch/` may un-relabel opaque IDs.
+- Only `src/probe/`, `src/watch/`, and `src/dashboard/` may un-relabel opaque IDs.
 - No LLM call per tick; no growing prompt history; no live mutation of `reflex/invariants/` or
   `src/learning/` by the agent.
 

@@ -1,7 +1,9 @@
 # src/probe — learnability probe
 
-What the project produces. Runs offline over `src/memory/` and the outcome log; it is one of only
-two modules allowed to resolve opaque IDs through the adapter's relabeling table.
+What the project produces. Runs offline over `src/memory/` and the outcome log; it is one of the
+three modules allowed to resolve opaque IDs through the adapter's relabeling table — alongside
+`src/watch/` and `src/dashboard/` (its `groundtruth/real-groundtruth.ts` reads the same persisted
+label table for the dual opaque/ground-truth view).
 
 - **Calibration (Minecraft):** score learned lessons and tags against ground truth — which hazards,
   drops, recipes, and entity behaviours were discovered, how fast, and how many deaths each cost.

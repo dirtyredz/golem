@@ -3,6 +3,82 @@
 Priorities: **P0** blocks the next phase · **P1** should land in the phase named · **P2** someday.
 As of 2026-09-18 nothing is built; this is the trough of decisions the proposal did not settle.
 
+## Structural review — P0s (BLOCKING, 2026-09-22 baseline)
+
+The repo's first baseline structural review (4 Claude lenses fanned out by subtree + a Codex
+cross-model sign-off) ran 2026-09-22. **Verdict: FAIL.** These three P0s are the reason. The owner
+has scoped them as a separate architectural job — **deliberately not fixed in this pass.**
+
+- **[P0] `src/skills/loader.ts:46`** — planner-authored skill source is imported as native ESM,
+  executing top-level code BEFORE shape validation, with unrestricted access to Node, the
+  filesystem, network globals, body modules and label data. **Why:** skill authoring becomes an
+  indirect external-knowledge and privileged-import channel, defeating the project's defining
+  clean-room boundary. **Direction:** execute authored skills in a capability-secure isolate or
+  worker behind an adapter RPC facade instead of importing them into the agent process.
+- **[P0] `src/skills/signature.ts:47`** — skills receive the FULL `GameAdapter`, including
+  `setNavigationCosts`, `close`, subscriptions and `act(..., { preempt: true })`. **Why:** an
+  authored skill can clear lethal navigation costs, cancel reflex actions, or close the body,
+  bypassing the intended layer and invariant boundaries. **Direction:** define a narrow
+  skill-facing interface exposing only capabilities, observation, inspection and non-preemptive
+  guarded actions.
+- **[P0] `src/mc/events.ts:84` and `src/mc/mineflayer-adapter.ts:145`** — the string audit is
+  FAIL-OPEN: it logs a detected raw string and still emits the event / returns the snapshot
+  unchanged. **Why:** the first unexpected game string reaches memory and the planner before the
+  warning can protect benchmark validity. **Direction:** make every adapter exit fail closed by
+  rejecting or dropping leaky events and observations, and apply the same guard to `inspect` and
+  action results.
+
+**Context for the next reader (so the two review claims below don't look contradictory):** the
+Claude abstraction lens rated the core runtime SOUND, having verified that no Minecraft vocabulary
+reaches planner/skills/reflex/memory/learning/optimizer and that the privileged-import ban is
+enforced via `.oxlintrc.json`. Codex disagreed, and was right: those import-level checks are true
+but insufficient — the boundary is held at **import time** and broken at **runtime** (an authored
+skill imports cleanly against the static check, then at runtime holds the real adapter and runs
+unsandboxed code with it). Both findings are correct simultaneously; static import hygiene is real
+and necessary, it just doesn't close the runtime capability leak these three P0s describe.
+
+## Structural review — P1/P2 findings (2026-09-22 baseline)
+
+From the same baseline review as the P0s above.
+
+- **[P1, Codex] `.oxlintrc.json:35`** — the restricted-import rule blocks Minecraft packages but
+  NOT relative imports into `src/mc/`, so `../mc/perception.js` passes enforcement advertised as
+  preventing access to the body. **Direction:** add restricted patterns for local `src/mc` paths,
+  and cover generated-skill validation separately.
+- **[P1]** `src/dashboard/sample/{clock,labels,log,sources,stat-samples}.ts` +
+  `src/dashboard/groundtruth/stub-groundtruth.ts` (6 files) — verified by grep (confirmed by
+  Codex) that `createSampleSources` and `createStubGroundTruth` have ZERO importers anywhere: not
+  `main.ts`, not the client, not `test/`. The only real path never touches them even as a no-data
+  fallback, so the "retained as a compiling fallback" framing in STRUCTURE.md/README/BACKLOG
+  overstates what they do. **Direction:** pick one — delete the cluster, relocate it under `test/`
+  or a `fixtures/` home, or wire a real sample-mode fallback in `main.ts` that actually calls it —
+  so placement matches truth.
+- **[P2]** `src/mc/actions/dispatcher.ts:264-335` — `ActionDispatcher` owns the P0 locomotion
+  primitives (`navigate`, `move`, `look`, `respawn`) in addition to dispatch/serialization/
+  preemption/effects-observation, while siblings `combat.ts` and `manipulate.ts` each own their
+  action kind. **Direction:** extract `locomotion.ts` when a third action kind lands.
+- **[P2]** `src/mc/events.ts:1-294` — confirms existing tracked debt (see STRUCTURE.md `##
+  Structural debt`): `EventBridge` carries vitals coalescing, damage attribution, entity/block/
+  inventory bridging and the string audit in one 294-line class. Both a Claude lens and Codex
+  confirmed it is real and has not shrunk. **Direction:** the next event family goes in a sibling
+  file the bridge composes, not the switch.
+- **[P2]** `src/dashboard/server/outcome-log-source.ts:20-30` — `isLogRecord` re-implements the
+  envelope type guard already defined as `isEnvelope` in `src/memory/outcome-log.ts:50-60` (same
+  five field checks). The envelope schema is actively evolving (ADR-024/026/027), so a field added
+  to one guard and not the other drifts silently with no test catching it. **Direction:** hoist
+  into `src/memory/outcome-log-types.ts`, already the shared zero-dep contract per ADR-026, and
+  have both call it.
+- **[P2]** `src/dashboard/client/src/panels/DecisionsPanel.tsx:58-64` and `LogsPanel.tsx:36-42` —
+  identical toggle-membership-in-a-Set logic character-for-character, though both panels already
+  share `FilterChips`/`SearchBox`/`useRecordMatcher`. **Direction:** a small `useToggleSet<T>()`
+  hook in `client/src/controls/`.
+
+**Verified-sound (do not re-raise next baseline):** topology is SOUND — every `src/` directory
+matches its STRUCTURE.md Layout bullet file-for-file, the root carries only config/docs, and no
+generic bucket (`lib/`/`utils/`/`common/`/`misc/`) exists anywhere. `src/probe/` being code-free
+and `src/adapter/` sitting at 13 flat files are both explicitly declared and justified in
+STRUCTURE.md, not drift.
+
 ## Open questions
 
 - **[P0, partly settled by ADR-016] What does "on-screen information" include?** The contract now

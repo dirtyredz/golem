@@ -8,7 +8,9 @@ lifecycle, `dashboard/` built + wired to real data, `learning/` the P3 ratchet, 
 fitness + bandit + hill-climb feeding the ratchet); `probe/` is still a README stub. This file is the
 intended shape; `docs/ARCHITECTURE.md` explains how the pieces work together and why.
 
-Last full review: never
+Last full review: 2026-09-22 — baseline structural review ran (4 Claude lenses fanned out by
+subtree + a Codex cross-model sign-off). **Verdict: FAIL**, three P0s. This stamp records that the
+review happened, not that the repo passed it — see `docs/BACKLOG.md` for the full findings.
 
 ## What golem is, in one line
 
@@ -140,7 +142,26 @@ relabeling table) is git-ignored runtime state, not code.
 
 ## Structural debt
 
-Small so far. Watch for these as the phases land (see `docs/ROADMAP.md`):
+**The 2026-09-22 baseline structural review FAILED with three P0s — full detail in
+`docs/BACKLOG.md` under "Structural review — P0s (BLOCKING, 2026-09-22 baseline)", scoped as a
+separate job, not fixed in this pass:**
+
+- `src/skills/loader.ts:46` imports planner-authored skill source as native ESM, executing
+  top-level code before shape validation, with unrestricted Node/filesystem/network/body access.
+- `src/skills/signature.ts:47` hands skills the FULL `GameAdapter` (including
+  `setNavigationCosts`, `close`, and preemptive `act`), not a narrow capability-safe interface.
+- `src/mc/events.ts:84` / `src/mc/mineflayer-adapter.ts:145` — the string audit is fail-**open**:
+  a detected leak is logged but the event/observation still passes through.
+
+Net effect: **the clean-room boundary is enforced at import time (static, oxlint-checked) but not
+at runtime** — an authored skill imports cleanly and then, at runtime, holds the real adapter and
+can act outside the intended layer. Do not read the module list above ("no Minecraft vocabulary
+above `adapter/`") as proof the boundary holds end to end; it proves only the static half. See
+`docs/BACKLOG.md` for the full three-finding writeup, the P1/P2 findings from the same review, and
+the sound/no-drift verdicts (topology, `probe/`, `adapter/`) that don't need re-raising.
+
+Below is debt tracked before this baseline; watch for these as the phases land (see
+`docs/ROADMAP.md`):
 
 - `reflex/` is the module most likely to accrete (every "the bot died because…" fix wants to land
   there). Rules are one-per-file under `reflex/rules/` and invariants under `reflex/invariants/`;
