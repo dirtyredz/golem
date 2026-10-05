@@ -10,7 +10,7 @@ intended shape; `docs/ARCHITECTURE.md` explains how the pieces work together and
 
 Last full review: 2026-09-22 — baseline structural review ran (4 Claude lenses fanned out by
 subtree + a Codex cross-model sign-off). **Verdict: FAIL**, three P0s. This stamp records that the
-review happened, not that the repo passed it — see `docs/BACKLOG.md` for the full findings.
+review happened, not that the repo passed it — see `dk list` (Docket items in `docs/items/`) for the full findings.
 
 ## What golem is, in one line
 
@@ -143,7 +143,7 @@ relabeling table) is git-ignored runtime state, not code.
 ## Structural debt
 
 **The 2026-09-22 baseline structural review FAILED with three P0s — full detail in
-`docs/BACKLOG.md` under "Structural review — P0s (BLOCKING, 2026-09-22 baseline)", scoped as a
+the Docket items (`dk list`, the three P0 bugs dated 2026-09-22), scoped as a
 separate job, not fixed in this pass:**
 
 - `src/skills/loader.ts:46` imports planner-authored skill source as native ESM, executing
@@ -157,7 +157,7 @@ Net effect: **the clean-room boundary is enforced at import time (static, oxlint
 at runtime** — an authored skill imports cleanly and then, at runtime, holds the real adapter and
 can act outside the intended layer. Do not read the module list above ("no Minecraft vocabulary
 above `adapter/`") as proof the boundary holds end to end; it proves only the static half. See
-`docs/BACKLOG.md` for the full three-finding writeup, the P1/P2 findings from the same review, and
+`dk list` for the full three-finding writeup, the P1/P2 findings from the same review, and
 the sound/no-drift verdicts (topology, `probe/`, `adapter/`) that don't need re-raising.
 
 Below is debt tracked before this baseline; watch for these as the phases land (see
@@ -203,3 +203,11 @@ Below is debt tracked before this baseline; watch for these as the phases land (
   shared kinds re-export `src/memory/outcome-log-types.ts` (ADR-026), so the mirror cannot drift.
   Only `revert`/`throughput` remain locally declared, as dashboard-forward shapes until P3/P4 emit
   them; when they land, reconcile the same way (re-export, never re-declare).
+
+## Verified sound (2026-09-22 baseline)
+
+**Verified-sound (do not re-raise next baseline):** topology is SOUND — every `src/` directory
+matches its STRUCTURE.md Layout bullet file-for-file, the root carries only config/docs, and no
+generic bucket (`lib/`/`utils/`/`common/`/`misc/`) exists anywhere. `src/probe/` being code-free
+and `src/adapter/` sitting at 13 flat files are both explicitly declared and justified in
+STRUCTURE.md, not drift.

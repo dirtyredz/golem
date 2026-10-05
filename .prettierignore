@@ -4,3 +4,4 @@ dist/
 build/
 data/runtime/
 *.tsbuildinfo
+docs/items/

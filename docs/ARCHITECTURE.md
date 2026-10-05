@@ -23,6 +23,17 @@ wiki. Its only inputs are (1) the live game state through the adapter and (2) it
 stores. There is nothing to "research"; the tools do not exist in the process. This is a
 code-level invariant in `src/planner/` (see `docs/GOTCHAS.md`).
 
+#### Import-time vs runtime boundary (2026-09-22 structural review)
+
+**Context for the next reader (so the two review claims below don't look contradictory):** the
+Claude abstraction lens rated the core runtime SOUND, having verified that no Minecraft vocabulary
+reaches planner/skills/reflex/memory/learning/optimizer and that the privileged-import ban is
+enforced via `.oxlintrc.json`. Codex disagreed, and was right: those import-level checks are true
+but insufficient — the boundary is held at **import time** and broken at **runtime** (an authored
+skill imports cleanly against the static check, then at runtime holds the real adapter and runs
+unsandboxed code with it). Both findings are correct simultaneously; static import hygiene is real
+and necessary, it just doesn't close the runtime capability leak these three P0s describe.
+
 ### 1b. Abstraction / relabeling adapter (`src/adapter/`)
 
 The base model already knows Minecraft. That knowledge cannot be erased from the weights, so the

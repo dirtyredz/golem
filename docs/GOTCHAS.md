@@ -304,3 +304,47 @@ Movements, goals } = pf;` — `mineflayer-pvp` exposes `.plugin`, `minecrafthawk
   mount, treats SSE as a low-latency enhancement, and polls `/log` as a fallback if no SSE `record`
   arrives within a grace window or SSE errors. Dedup is strict by `seq` in the store's
   `mergeRecords`/`appendRecord`, so SSE and the poll can never double-count.
+
+## Known issues (moved from the old BACKLOG.md, 2026-10-05)
+
+- **P0 live-verified in two ~40 s runs against the local 1.21.4 server** (2026-09-18): connect,
+  spawn, label table persisted and reloaded, `navigate done`, `died` (attributed) → auto
+  `respawned` → walked again, viewer HTTP 200, `npm run stop` ran every hook. **Still unverified:**
+  respawn after a console `/kill`, reconnect after a kick, the viewer actually rendering in a
+  browser (only the HTTP page was probed), and the tray on the desktop.
+- **Initial connect now retries with backoff instead of failing fast** (2026-09-18): a server that
+  isn't reachable at startup no longer exits George 1 (which had leaned on the tray's 15 s relaunch);
+  he retries indefinitely on the same 5 s→60 s backoff as a mid-run drop and connects once the
+  server comes up. Live-verified against the local server: pointed at a closed port (`MC_PORT=25599`)
+  George logged repeated `attempt 1/2/3…` with 5 s→10 s→20 s backoff and no process exit; `npm run
+stop` mid-retry stopped him gracefully in ~1.8 s (ran every hook, self-exited, no hard-kill); the
+  normal port (25565) still connects and spawns on attempt 1. This also fixed a pre-existing
+  `stop.ts` bug where the stop client never drained the control socket, so on Windows every graceful
+  stop silently timed out on the 20 s grace and fell through to `taskkill` (see `docs/GOTCHAS.md`).
+- **Entity events are unbounded by volume.** `entity_appeared` / `entity_left` fire for every entity
+  the server tracks (its view distance), while `block_changed` is bounded to the max observation
+  volume. Decide in P1 whether reflex wants the same bound on entities (needs a per-tick in/out
+  scan) or keeps the wider "heard it coming" range.
+- **Spawn is hostile at night.** George died twice within 15 s of respawning during the P0 smoke
+  run. With the P1 reflex layer (2026-09-18) he kited a zombie for 90 s with zero deaths and, once
+  engage outranked avoid, killed one. The full night-survival acceptance run is still to be done.
+- **P1 live runs (2026-09-18, three ~2–5 min sessions + a second-bot probe):** flee fired on RCON
+  `damage 9` and on lava contact; lava → `harmful-contact` ×3 → death → `lethal-contact` →
+  `navigation costs applied: 1 block types` on the pathfinder, memory persisted and reloaded;
+  zombie → `threat` → avoid / engage / kill; mortality anchor reported after the second death
+  (confidence 0.67); no crash across four deaths and respawns; zero `STRING LEAK` lines; graceful
+  stop ran every hook including the memory flush. The P0 `damage_event` off-by-one was found and
+  fixed in the process (GOTCHAS). The test-run `memory.json` was deleted afterwards.
+- `test/` uses `node:test` via `npm test` (added in P0, ahead of the ROADMAP P1 "test runner"
+  note); no coverage of `src/mc/` beyond `world-id` because everything else needs a live bot.
+- **Dashboard real-data wiring live-verified (2026-09-18, ADR-026):** a short George run against the
+  local 1.21.4 server (workspace-scoped key, real Haiku calls) wrote
+  `data/runtime/25bf77081890afec/outcome-log.jsonl` (8 `decision` + 7 `skill_run` records, real
+  goals/skills/token cost) and a 62-entry `labels.json`. The dashboard auto-discovered that world and
+  served it: `GET /api/log` returned the 15 real records, `GET /api/groundtruth` the 62-entry legend
+  (`stat_4527 = health`), the SSE stream replayed records + the derived cost `stat_sample` lane
+  (cumulative `costUsd`), the client shell served, and non-GET returned 405. **Not yet exercised
+  live:** the Vitals panel with real vitals (needs the George `stat_sample` emission above), the
+  Decisions/Logs `revert` panel with real reverts (the emitter is now built in P3 but no live run has
+  produced a revert yet), and the Stats `discovery`/`throughput` panels (probe/optimizer emitters
+  unbuilt — they render empty). No unit tests in the dashboard package yet (no test runner there).

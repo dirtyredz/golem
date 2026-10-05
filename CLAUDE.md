@@ -33,3 +33,10 @@ A pre-push structure review is installed (`.git/hooks/pre-push`); code edits que
 marker and are reviewed once, at push. `STRUCTURE.md ## Layout` is what the placement hook
 enforces — put new code in a declared home or declare a new one there first. Code files stay under
 ~800 lines; extract a responsibility rather than grow a module.
+
+## Work items (Docket)
+
+Track work in `docs/items/` through `dk`. Use filtered `dk list --json` and `dk show`; use `add`, `set`,
+and `link` for changes. Never invent IDs or ranks. Claim work in the current worktree, release it when
+finished, and run `dk check` before pushing. Drop items instead of deleting them. Living docs remain
+ordinary Markdown.
