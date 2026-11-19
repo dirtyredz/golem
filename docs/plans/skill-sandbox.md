@@ -123,7 +123,7 @@ In the running app, confirm a normal skill completes, reflex behavior continues 
 - **Method:** the independent `validator` prepares a baseline-compatible harness before developer dispatch. Run `node --import tsx <validator-dir>/skills-boundary.ts --repo <absolute-worktree>` against each SHA on Windows/Node 22. The harness invokes the public loader/executor in disposable subprocesses with an outer watchdog, a temporary sentinel file, loopback listener, parent liveness marker, and recording guarded adapter. Test initialization and execution separately; include `wander.mjs` with an observation at the adapter’s advertised bounds.
 - **Runs:** one per SHA for each deterministic fixture.
 - **Target:** zero unauthorized disclosures, network requests, parent exits, or privileged calls; every valid fixture completes; looping fixtures terminate and subsequent valid execution succeeds.
-- **Baseline:** pending
+- **Baseline:** c2319f4, 20/21 fixtures fail (fs 9/9 disclosed, loopback 4/4, process.exit 2/2 killed host, privileged calls 5/5 reached adapter, hogs 0/4 contained, valid-wander 2/2 ok). Harness: ~/projects/.worktrees/golem/_validator/skills-boundary.ts (run from worktree cwd: `node --import tsx <harness> --repo <worktree>`). Hog fixtures added per Skippy condition.
 
 ## Docs
 
