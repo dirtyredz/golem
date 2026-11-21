@@ -33,6 +33,10 @@
                 "message": "The label minter takes real names as input; agent layers may not hold it."
               },
               {
+                "group": ["**/mc", "**/mc/**"],
+                "message": "Nothing above src/adapter/ may import src/mc/ (CLAUDE.md non-negotiables)."
+              },
+              {
                 "group": ["mineflayer", "mineflayer-*", "minecrafthawkeye", "prismarine-*"],
                 "message": "Nothing above src/adapter/ may import the Minecraft body (CLAUDE.md non-negotiables)."
               }
