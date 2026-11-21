@@ -2,8 +2,8 @@
 id: dk-d1c33cd8
 type: bug
 created: 2026-09-22
-status: todo
-since: 2026-09-22
+status: done
+since: 2026-11-21
 area: lint
 priority: P1
 rank: n
