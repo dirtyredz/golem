@@ -1,8 +1,8 @@
 /**
  * Wires the REAL `DashboardSources` over George's runtime data: the tailing outcome-log reader and
  * the derived cost-sample lane, both under `<dataDir>/<worldId>/`. This is the on-disk stand-in the
- * first cut was built against (docs/BACKLOG.md "Wire real sources"); it replaces `src/dashboard/
- * sample/`. Pure reader — nothing here writes, and nothing touches the live agent.
+ * first cut was built against (docs/BACKLOG.md "Wire real sources").
+ * Pure reader — nothing here writes, and nothing touches the live agent.
  */
 
 import { readdir, stat } from "node:fs/promises";

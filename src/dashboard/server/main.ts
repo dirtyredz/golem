@@ -2,7 +2,7 @@
  * Entrypoint: `npm run dashboard`. Wires the REAL sources — a tail of George's on-disk outcome log
  * and the persisted label table's reverse view under `<dataDir>/<worldId>/` — into the read-only
  * app and listens. This is the swap point the first cut left for the emissions to land
- * (docs/BACKLOG.md "Wire real sources"); the stub `src/dashboard/sample/` is no longer used here.
+ * (docs/BACKLOG.md "Wire real sources").
  *
  * Runs standalone — the agent never imports this.
  */

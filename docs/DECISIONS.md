@@ -165,6 +165,8 @@ duplicate 018 draft dropped so every number is unique again.)
   and `node:fs` into the reader and into the browser program); a live socket to George (couples the
   reader to the agent process — the log file already is the contract).
 
+- **Update (2026-11-21):** the unused stub cluster (`src/dashboard/sample/*` and `groundtruth/stub-groundtruth.ts`, zero importers) was deleted; `real-groundtruth` is the only `GroundTruthView` implementation.
+
 ## ADR-025 — Dashboard charts are hand-rolled inline SVG, no charting dependency
 
 - **Context:** ARCHITECTURE §8a.2 asks the Stats panel for vitals trends, a deaths timeline,
@@ -370,8 +372,8 @@ duplicate 018 draft dropped so every number is unique again.)
   3. **Reader data-model:** `src/dashboard/model/` mirrors the documented outcome-log envelope +
      `kind` union (§8b) as TypeScript. It is the dashboard's contract mirror, reconciled to
      `src/memory/`'s schema when that lands — the dashboard never defines a second format. Panels
-     are fed by `src/dashboard/sample/` (stub records + a stub `GroundTruthView`) until the
-     emissions in BACKLOG exist.
+     were originally fed by `src/dashboard/sample/` (stub records + a stub `GroundTruthView`);
+     that stub cluster was deleted once ADR-026 wired real sources (see the note below).
   4. **Deployment target: localhost, no auth** — the machine George runs on, where the outcome
      log / ratchet / probe files live; the same "local only, no auth" posture as the viewer (§9).
      Read-only is still enforced in code because it is cheap and keeps the door open: non-GET/HEAD

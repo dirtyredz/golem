@@ -1,7 +1,7 @@
 /**
  * What the server reads FROM. Two sources, mirroring ARCHITECTURE §8b: the historical outcome
- * log and the live `stat_sample` lane. The sample implementation lives in `src/dashboard/sample/`;
- * a real one will tail `data/runtime/` (docs/BACKLOG.md). Routes depend on these interfaces only.
+ * log and the live `stat_sample` lane. The real implementations are `outcome-log-source` and
+ * `cost-sample-source`, reading `data/runtime/`. Routes depend on these interfaces only.
  */
 
 import type { LogRecord } from "../model/envelope.js";

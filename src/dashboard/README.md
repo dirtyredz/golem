@@ -48,9 +48,7 @@ match the server's base).
   the reverse.
 - `groundtruth/` — the join primitives: `opaque-text` (shared) and the `GroundTruthView`, with
   `real-groundtruth` (loads the persisted label table's reverse view — the one `main.ts` wires)
-  alongside the unused `stub-groundtruth`.
-- `sample/` — stub data conforming to `model/`, the only place real names appear; an inert compiling
-  stub with zero importers on the real path (`docs/BACKLOG.md`).
+  — the only view implementation.
 - `server/` — thin read-only express: config, sources, JSON routes, SSE, static client, app, main.
 - `client/` — React 19 + Vite + zustand SPA; one file per panel under `src/panels/`, the dual view
   under `src/groundtruth/`, one store under `src/store/`, the Stats panel's sections + selectors
